@@ -1,0 +1,10 @@
+const r=require('express').Router(), ctrl=require('../controllers/notificationController'), { protect, authorize }=require('../middlewares/auth')
+r.use(protect)
+r.get('/',ctrl.getNotifications)
+r.post('/',authorize('admin'),ctrl.createManual)
+r.get('/unread-count',ctrl.unreadCount)
+r.patch('/mark-all-read',ctrl.markAllRead)
+r.patch('/:id/read',ctrl.markRead)
+r.patch('/:id/resolve',ctrl.resolve)
+r.delete('/:id',authorize('admin'),ctrl.delete)
+module.exports=r

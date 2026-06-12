@@ -1,0 +1,10 @@
+const r=require('express').Router(), ctrl=require('../controllers/collectorController'), { protect, authorize }=require('../middlewares/auth')
+r.use(protect)
+r.get('/',ctrl.getAllCollectors)
+r.post('/',authorize('admin'),ctrl.createCollector)
+r.get('/:id',ctrl.getCollector)
+r.put('/:id',authorize('admin'),ctrl.updateCollector)
+r.delete('/:id',authorize('admin'),ctrl.deleteCollector)
+r.patch('/:id/assign-bins',authorize('admin'),ctrl.assignBins)
+r.patch('/:id/status',ctrl.updateStatus)
+module.exports=r

@@ -1,0 +1,14 @@
+{
+  "editor.formatOnSave": true,
+  "editor.tabSize": 2,
+  "editor.defaultFormatter": "esbenp.prettier-vscode",
+  "emmet.includeLanguages": { "javascript": "javascriptreact" },
+  "tailwindCSS.emmetCompletions": true,
+  "files.exclude": {
+    "**/node_modules": true,
+    "**/.git": true
+  },
+  "editor.wordWrap": "on",
+  "terminal.integrated.defaultProfile.windows": "Command Prompt",
+  "workbench.colorCustomizations": {}
+}

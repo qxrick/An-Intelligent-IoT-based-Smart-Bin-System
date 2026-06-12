@@ -1,0 +1,13 @@
+const r=require('express').Router(), ctrl=require('../controllers/binController'), { protect, authorize }=require('../middlewares/auth')
+r.use(protect)
+r.get('/map', ctrl.getMapData)
+r.get('/', ctrl.getAllBins)
+r.post('/', authorize('admin'), ctrl.createBin)
+r.get('/:id', ctrl.getBin)
+r.put('/:id', authorize('admin'), ctrl.updateBin)
+r.delete('/:id', authorize('admin'), ctrl.deleteBin)
+r.get('/:id/history', ctrl.getBinHistory)
+r.patch('/:id/assign-collector', authorize('admin'), ctrl.assignCollector)
+r.post('/:id/lock',   authorize('admin'), ctrl.lockBin)
+r.post('/:id/unlock', authorize('admin'), ctrl.unlockBin)
+module.exports = r

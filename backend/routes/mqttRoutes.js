@@ -1,0 +1,15 @@
+// MQTT command routes — admin sends commands to physical bins
+const r=require('express').Router(), ctrl=require('../controllers/mqttController'), { protect, authorize }=require('../middlewares/auth')
+r.use(protect)
+r.get('/status',ctrl.getMqttStatus)
+r.get('/bins',ctrl.getMqttBins)
+r.post('/cmd/:binIdentifier/open-lid',  authorize('admin'),ctrl.openLid)
+r.post('/cmd/:binIdentifier/close-lid', authorize('admin'),ctrl.closeLid)
+r.post('/cmd/:binIdentifier/lock',      authorize('admin'),ctrl.lockBin)
+r.post('/cmd/:binIdentifier/unlock',    authorize('admin'),ctrl.unlockBin)
+r.post('/cmd/:binIdentifier/reboot',    authorize('admin'),ctrl.rebootBin)
+r.post('/cmd/:binIdentifier/location',  authorize('admin'),ctrl.manageLocation)
+r.get('/cmd/:binIdentifier/locations',  ctrl.getLocations)
+r.post('/cmd/:binIdentifier/config',    authorize('admin'),ctrl.updateConfig)
+r.post('/cmd/:binIdentifier/custom',    authorize('admin'),ctrl.sendCustomCommand)
+module.exports=r

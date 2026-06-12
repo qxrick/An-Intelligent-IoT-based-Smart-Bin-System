@@ -1,0 +1,125 @@
+{
+  "folders": [
+    {
+      "name": "📁 SmartBin Workspace (Root)",
+      "path": "."
+    },
+    {
+      "name": "🖥️ Backend (Node.js + Express)",
+      "path": "./backend"
+    },
+    {
+      "name": "🌐 Frontend (React + Vite)",
+      "path": "./frontend"
+    }
+  ],
+  "settings": {
+    "editor.formatOnSave": true,
+    "editor.tabSize": 2,
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "emmet.includeLanguages": {
+      "javascript": "javascriptreact"
+    },
+    "tailwindCSS.emmetCompletions": true,
+    "files.exclude": {
+      "**/node_modules": true,
+      "**/.git": true
+    },
+    "terminal.integrated.env.windows": {
+      "NODE_ENV": "development"
+    },
+    "terminal.integrated.env.linux": {
+      "NODE_ENV": "development"
+    },
+    "terminal.integrated.env.osx": {
+      "NODE_ENV": "development"
+    }
+  },
+  "extensions": {
+    "recommendations": [
+      "esbenp.prettier-vscode",
+      "dsznajder.es7-react-js-snippets",
+      "bradlc.vscode-tailwindcss",
+      "formulahendry.auto-rename-tag",
+      "PKief.material-icon-theme",
+      "humao.rest-client",
+      "mongodb.mongodb-vscode",
+      "foxundermoon.shell-format"
+    ]
+  },
+  "launch": {
+    "version": "0.2.0",
+    "configurations": [
+      {
+        "name": "🚀 Debug Backend (Nodemon Watch)",
+        "type": "node",
+        "request": "launch",
+        "runtimeExecutable": "npx",
+        "runtimeArgs": ["nodemon", "server.js"],
+        "cwd": "${workspaceFolder:🖥️ Backend (Node.js + Express)}",
+        "envFile": "${workspaceFolder:🖥️ Backend (Node.js + Express)}/.env",
+        "console": "integratedTerminal",
+        "restart": true
+      },
+      {
+        "name": "🚀 Debug Backend (Standard Node)",
+        "type": "node",
+        "request": "launch",
+        "program": "${workspaceFolder:🖥️ Backend (Node.js + Express)}/server.js",
+        "cwd": "${workspaceFolder:🖥️ Backend (Node.js + Express)}",
+        "envFile": "${workspaceFolder:🖥️ Backend (Node.js + Express)}/.env",
+        "console": "integratedTerminal"
+      }
+    ]
+  },
+  "tasks": {
+    "version": "2.0.0",
+    "tasks": [
+      {
+        "label": "▶️  Run Both (Frontend + Backend)",
+        "type": "shell",
+        "command": "npm run dev",
+        "options": { "cwd": "${workspaceFolder}" },
+        "group": { "kind": "build", "isDefault": true },
+        "presentation": {
+          "reveal": "always",
+          "panel": "new",
+          "clear": true
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "📦 Install All Dependencies",
+        "type": "shell",
+        "command": "npm run install:all",
+        "options": { "cwd": "${workspaceFolder}" },
+        "presentation": { "reveal": "always", "panel": "new" },
+        "problemMatcher": []
+      },
+      {
+        "label": "🌱 Seed Database",
+        "type": "shell",
+        "command": "npm run seed",
+        "options": { "cwd": "${workspaceFolder}" },
+        "presentation": { "reveal": "always", "panel": "new" },
+        "problemMatcher": []
+      },
+      {
+        "label": "🖥️  Backend Only",
+        "type": "shell",
+        "command": "npm run backend",
+        "options": { "cwd": "${workspaceFolder}" },
+        "presentation": { "reveal": "always", "panel": "new" },
+        "problemMatcher": []
+      },
+      {
+        "label": "🌐 Frontend Only",
+        "type": "shell",
+        "command": "npm run frontend",
+        "options": { "cwd": "${workspaceFolder}" },
+        "presentation": { "reveal": "always", "panel": "new" },
+        "problemMatcher": []
+      }
+    ]
+  }
+}

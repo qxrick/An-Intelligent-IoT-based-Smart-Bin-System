@@ -1,0 +1,11 @@
+{
+  "recommendations": [
+    "esbenp.prettier-vscode",
+    "dsznajder.es7-react-js-snippets",
+    "bradlc.vscode-tailwindcss",
+    "formulahendry.auto-rename-tag",
+    "PKief.material-icon-theme",
+    "humao.rest-client",
+    "mongodb.mongodb-vscode"
+  ]
+}

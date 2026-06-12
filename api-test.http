@@ -1,0 +1,178 @@
+### ========================================================
+### UDOM Smart Bin System — API Tests
+### Install "REST Client" extension in VS Code
+### Click "Send Request" above each block to test
+### ========================================================
+
+@base  = http://localhost:5000/api
+@token = PASTE_JWT_TOKEN_HERE_AFTER_LOGIN
+
+# ── Health Check ──────────────────────────────────────────
+### System Health
+GET {{base}}/health
+
+# ── Authentication ────────────────────────────────────────
+### Login (Admin)
+# Copy the "token" from the response, paste above as @token
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{
+  "username": "admin",
+  "password": "grp009"
+}
+
+### Get Current User
+GET {{base}}/auth/me
+Authorization: Bearer {{token}}
+
+# ── Bins ──────────────────────────────────────────────────
+### Get All Bins
+GET {{base}}/bins
+Authorization: Bearer {{token}}
+
+### Get Bin 1 — New Block 1
+GET {{base}}/bins/BIN001
+Authorization: Bearer {{token}}
+
+### Get Bin 2 — New Block 2
+GET {{base}}/bins/BIN002
+Authorization: Bearer {{token}}
+
+### Get Bin 3 — New Block 3
+GET {{base}}/bins/BIN003
+Authorization: Bearer {{token}}
+
+### Lock Bin 1
+POST {{base}}/bins/BIN001/lock
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "reason": "Maintenance"
+}
+
+### Unlock Bin 1
+POST {{base}}/bins/BIN001/unlock
+Authorization: Bearer {{token}}
+
+### Get Bin History
+GET {{base}}/bins/BIN001/history?limit=20
+Authorization: Bearer {{token}}
+
+# ── IoT — Simulate ESP32 Data ─────────────────────────────
+### Push Data in UDOM Format (simulates ESP32)
+POST {{base}}/iot/bin-data
+Content-Type: application/json
+
+{
+  "binId": "BIN001",
+  "fillLevel": 85,
+  "status": "FULL",
+  "mqttConnected": true,
+  "lastSeen": "2024-01-01T12:00:00Z"
+}
+
+### Push Data — Bin 2 Half Full
+POST {{base}}/iot/bin-data
+Content-Type: application/json
+
+{
+  "binId": "BIN002",
+  "fillLevel": 55,
+  "status": "AVAILABLE",
+  "mqttConnected": true,
+  "lastSeen": "2024-01-01T12:00:00Z"
+}
+
+### Push Data — Bin 3 Nearly Full
+POST {{base}}/iot/bin-data
+Content-Type: application/json
+
+{
+  "binId": "BIN003",
+  "fillLevel": 78,
+  "status": "FULL",
+  "mqttConnected": true,
+  "lastSeen": "2024-01-01T12:00:00Z"
+}
+
+### IoT System Status
+GET {{base}}/iot/status
+
+# ── MQTT Commands ─────────────────────────────────────────
+### MQTT Broker Status
+GET {{base}}/mqtt/status
+Authorization: Bearer {{token}}
+
+### Open Lid — Bin 1
+POST {{base}}/mqtt/cmd/BIN001/open-lid
+Authorization: Bearer {{token}}
+
+### Reboot ESP32 — Bin 1
+POST {{base}}/mqtt/cmd/BIN001/reboot
+Authorization: Bearer {{token}}
+
+# ── Collectors ────────────────────────────────────────────
+### Get All Collectors
+GET {{base}}/collectors
+Authorization: Bearer {{token}}
+
+### Create New Collector
+POST {{base}}/collectors
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Michael",
+  "phone": "+255700000005",
+  "email": "michael@smartbin.com",
+  "assignedArea": "New Block 1",
+  "shiftStart": "06:00",
+  "shiftEnd": "14:00",
+  "status": "active"
+}
+
+# ── Notifications ─────────────────────────────────────────
+### Get All Notifications
+GET {{base}}/notifications?limit=20
+Authorization: Bearer {{token}}
+
+### Mark All Read
+PATCH {{base}}/notifications/mark-all-read
+Authorization: Bearer {{token}}
+
+# ── Reports / Analytics ───────────────────────────────────
+### System Overview
+GET {{base}}/analytics/overview
+Authorization: Bearer {{token}}
+
+### Fill Trends
+GET {{base}}/analytics/fill-trends
+Authorization: Bearer {{token}}
+
+### Weekly Report
+GET {{base}}/analytics/weekly-report
+Authorization: Bearer {{token}}
+
+### Collector Performance
+GET {{base}}/analytics/collector-performance
+Authorization: Bearer {{token}}
+
+# ── Maintenance ───────────────────────────────────────────
+### Get Maintenance Logs
+GET {{base}}/maintenance
+Authorization: Bearer {{token}}
+
+### Create Maintenance Log
+POST {{base}}/maintenance
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "binId": "BIN001",
+  "maintenanceType": "sensor_repair",
+  "description": "Ultrasonic sensor misreading. Cleaned lens and recalibrated.",
+  "technicianName": "Group 009 Technician",
+  "priority": "high"
+}
