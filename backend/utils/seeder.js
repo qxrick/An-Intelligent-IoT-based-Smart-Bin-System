@@ -38,7 +38,7 @@ const seed = async () => {
     name: process.env.ADMIN_NAME || "System Administrator",
     username: process.env.ADMIN_USERNAME || "admin",
     email: process.env.ADMIN_EMAIL || "admin@udom.ac.tz",
-    phone: process.env.ADMIN_PHONE || "+255700000000",
+    phone: process.env.ADMIN_PHONE || "+255747026773",
     password: await bcrypt.hash(adminPass, 12),
     role: "admin",
     status: "active",
@@ -85,7 +85,7 @@ const seed = async () => {
       binId: "BIN003",
       mac: "ece3348de0b2",
       name: "Bin 3",
-      fillLevel: 91,
+      fillLevel: 70,
       sensorStatus: "offline",
       isOnline: false,
       syncStatus: "waiting",
@@ -118,7 +118,7 @@ const seed = async () => {
     "Jackson",
     "jackson",
     "jackson@smartbin.com",
-    "+255700000001",
+    "+255782668425",
   );
   const u2r = await mkUser(
     "Arnold",
@@ -130,13 +130,13 @@ const seed = async () => {
     "Hope",
     "hope",
     "hope@smartbin.com",
-    "+255700000003",
+    "+255746850900",
   );
   const u4r = await mkUser(
     "Evaline",
     "evaline",
     "evaline@smartbin.com",
-    "+255700000004",
+    "+255763802236",
   );
   const u1 = { _id: u1r.insertedId };
   const u2 = { _id: u2r.insertedId };
@@ -147,7 +147,7 @@ const seed = async () => {
   await Collector.insertMany([
     {
       name: "Jackson",
-      phone: "+255700000001",
+      phone: "+255782668425",
       email: "jackson@smartbin.com",
       assignedArea: "New Block 1",
       shiftStart: "06:00",
@@ -175,7 +175,7 @@ const seed = async () => {
     },
     {
       name: "Hope",
-      phone: "+255700000003",
+      phone: "+255746850900",
       email: "hope@smartbin.com",
       assignedArea: "New Block 3",
       shiftStart: "14:00",
@@ -189,7 +189,7 @@ const seed = async () => {
     },
     {
       name: "Evaline",
-      phone: "+255700000004",
+      phone: "+255763802236",
       email: "evaline@smartbin.com",
       assignedArea: "Backup",
       shiftStart: "06:00",
