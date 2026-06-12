@@ -12,87 +12,56 @@ const SmsLog  = require('../models/SmsLog')
 const SmsGateway = require('../models/SmsGateway')
 
 // ── Get live gateway config (DB first, then env fallback) ────
+// ── Get live gateway config (DB first, then env fallback) ────
 const getGatewayConfig = async () => {
   try {
     const cfg = await SmsGateway.findOne()
     if (cfg) return {
-      ip:       cfg.gatewayIp,
-      port:     cfg.gatewayPort,
-      endpoint: cfg.endpoint,
       enabled:  cfg.isEnabled,
       configId: cfg._id,
     }
   } catch {}
   return {
-    ip:       process.env.SMS_GATEWAY_IP       || '192.168.1.15',
-    port:     parseInt(process.env.SMS_GATEWAY_PORT) || 8080,
-    endpoint: process.env.SMS_GATEWAY_ENDPOINT || '/send/sms',
     enabled:  true,
     configId: null,
   }
 }
 
-// ── Low-level HTTP POST to Android gateway ───────────────────
-const postToGateway = (ip, port, endpoint, phoneNumber, message) => {
-  return new Promise((resolve, reject) => {
-    // Clean and validate hostname/IP address to avoid HTTP request failures
-    let cleanIp = (ip || '').trim()
-    let finalPort = port
+// ── Africa's Talking SDK configuration ─────────────────────────
+const AT_API_KEY = process.env.AT_API_KEY
+const AT_USERNAME = process.env.AT_USERNAME || 'sandbox'
+const AT_SENDER_ID = process.env.AT_SENDER_ID || 'SMARTBIN'
 
-    if (cleanIp.startsWith('http://')) {
-      cleanIp = cleanIp.substring(7)
-    } else if (cleanIp.startsWith('https://')) {
-      cleanIp = cleanIp.substring(8)
+let atClient = null
+
+const getATClient = () => {
+  if (!atClient) {
+    if (!AT_API_KEY) {
+      throw new Error('AT_API_KEY is not defined in the environment variables')
     }
-
-    // Strip trailing path/slash if present
-    if (cleanIp.includes('/')) {
-      cleanIp = cleanIp.split('/')[0]
-    }
-
-    // If port was included in the IP settings (e.g. 192.168.1.15:8080)
-    if (cleanIp.includes(':')) {
-      const parts = cleanIp.split(':')
-      cleanIp = parts[0]
-      finalPort = parseInt(parts[1]) || port
-    }
-
-    // Create a highly compatible body mapping for different SMS Gateway apps
-    const body = JSON.stringify({
-      phoneNumber: phoneNumber, // standard
-      to: phoneNumber,          // Capire/SMS Gateway standard
-      phone: phoneNumber,        // Alternative API
-      number: phoneNumber,       // Alternative API
-      message: message
+    const AfricasTalking = require('africastalking')({
+      apiKey: AT_API_KEY,
+      username: AT_USERNAME
     })
+    atClient = AfricasTalking.SMS
+  }
+  return atClient
+}
 
-    const options = {
-      hostname: cleanIp,
-      port: finalPort,
-      path:     endpoint,
-      method:   'POST',
-      headers:  {
-        'Content-Type':   'application/json',
-        'Content-Length': Buffer.byteLength(body),
-      },
-      timeout: 8000,
-    }
-    const req = http.request(options, (res) => {
-      let data = ''
-      res.on('data', chunk => { data += chunk })
-      res.on('end', () => {
-        if (res.statusCode >= 200 && res.statusCode < 300) {
-          resolve({ success: true, statusCode: res.statusCode, response: data })
-        } else {
-          reject(new Error(`Gateway returned HTTP ${res.statusCode}: ${data}`))
-        }
-      })
-    })
-    req.on('timeout', () => { req.destroy(); reject(new Error('Gateway request timed out')) })
-    req.on('error',   (err) => reject(err))
-    req.write(body)
-    req.end()
-  })
+// ── Africa's Talking SMS implementation ───────────────────────
+const postToGateway = async (phoneNumber, message) => {
+  const client = getATClient()
+  const options = {
+    to: [phoneNumber],
+    message: message,
+  }
+  
+  if (AT_SENDER_ID && AT_SENDER_ID.trim() !== '') {
+    options.from = AT_SENDER_ID
+  }
+  
+  const response = await client.send(options)
+  return { success: true, response: JSON.stringify(response) }
 }
 
 // ── Main sendSMS helper (called by all modules) ──────────────
@@ -133,8 +102,8 @@ const sendSMS = async (phoneNumber, message, logData = {}) => {
   }
 
   try {
-    console.log(`📱 SMS → ${phoneNumber} via ${cfg.ip}:${cfg.port}${cfg.endpoint}`)
-    const result = await postToGateway(cfg.ip, cfg.port, cfg.endpoint, phoneNumber, message)
+    console.log(`📱 SMS → ${phoneNumber} via Africa's Talking`)
+    const result = await postToGateway(phoneNumber, message)
 
     // Mark sent
     if (log) {
