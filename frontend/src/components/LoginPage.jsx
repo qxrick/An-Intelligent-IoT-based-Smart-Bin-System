@@ -111,15 +111,6 @@ export default function LoginPage() {
               </button>
             </form>
 
-            {/* Credentials hint */}
-            <div className="mt-6 p-4 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
-              <p className="text-xs font-600 text-slate-500 mb-2">Default Admin Credentials:</p>
-              <div className="space-y-1 text-xs font-mono text-slate-600 dark:text-slate-300">
-                <p>👤 Username: <span className="font-700">admin</span></p>
-                <p>🔑 Password: <span className="font-700">grp009</span></p>
-              </div>
-            </div>
-
             <div className="flex items-center justify-center gap-2 mt-5 text-xs text-slate-400">
               <Wifi size={12} />
               <span>Backend must be running on port 5000</span>

@@ -114,4 +114,4 @@ npm run preview
 
 ---
 
-Built for Dar es Salaam Smart City Initiative · v2.4.1
+Built for Dodoma(CIVE) City Initiative · v2.4.1
