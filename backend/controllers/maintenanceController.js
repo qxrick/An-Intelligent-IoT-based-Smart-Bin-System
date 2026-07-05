@@ -15,7 +15,13 @@ exports.getLogs    = async (req, res, next) => {
 
 exports.createLog  = async (req, res, next) => {
   try {
-    const bin = await SmartBin.findOne({ $or:[{ binId:req.body.binId?.toUpperCase() },{ mac:req.body.mac }] })
+    const bin = await SmartBin.findOne({
+      $or: [
+        { binId: req.body.binId?.toUpperCase() },
+        { mac: req.body.mac?.toLowerCase() },
+        { clientId: req.body.clientId || req.body.mac }
+      ].filter(x => x !== undefined && x !== null)
+    })
     const log = await Log.create({ ...req.body, bin:bin?._id, binId:bin?.binId||req.body.binId, technicianId:req.user.id })
 
     // Auto SMS for maintenance request

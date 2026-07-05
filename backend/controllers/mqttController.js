@@ -9,11 +9,16 @@ const mqtt     = require('../mqtt/mqttManager')
 // Helper: resolve bin to MAC address
 const resolveMac = async (identifier) => {
   const bin = await SmartBin.findOne({
-    $or: [{ binId: identifier.toUpperCase() }, { mac: identifier.toLowerCase() }]
+    $or: [
+      { binId: identifier.toUpperCase() },
+      { mac: identifier.toLowerCase() },
+      { clientId: identifier }
+    ]
   })
   if (!bin)     throw new Error('Bin not found')
-  if (!bin.mac) throw new Error('Bin has no MAC address — MQTT not yet registered')
-  return { bin, mac: bin.mac }
+  const target = bin.clientId || bin.mac
+  if (!target) throw new Error('Bin has no MAC address or Client ID — MQTT not yet registered')
+  return { bin, mac: target }
 }
 
 // @GET /api/mqtt/status

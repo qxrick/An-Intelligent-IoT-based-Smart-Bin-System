@@ -22,6 +22,25 @@ const { triggerBinAlerts } = require('../services/notificationService')
 // lazy-load locationService to avoid circular dependency at startup
 const getLocationService = () => require('../services/locationService')
 
+const findBinByIdentifier = async (identifier) => {
+  if (!identifier) return null
+  const idLower = identifier.toLowerCase()
+  let bin = await SmartBin.findOne({ clientId: identifier })
+  if (bin) return bin
+  bin = await SmartBin.findOne({ mac: idLower })
+  if (bin) return bin
+  if (idLower.startsWith('smartbin_')) {
+    const suffix = idLower.substring(9)
+    bin = await SmartBin.findOne({ mac: { $regex: new RegExp(suffix + '$', 'i') } })
+    if (bin) {
+      bin.clientId = identifier
+      await bin.save()
+      return bin
+    }
+  }
+  return null
+}
+
 let client = null
 let isConnected = false
 
@@ -166,13 +185,16 @@ const handleDiscovery = async (data) => {
   const { id: mac, lat, lon, fill, capacity, status, timestamp } = data
   if (!mac) return
 
-  let bin = await SmartBin.findOne({ mac })
+  let bin = await findBinByIdentifier(mac)
   if (!bin) {
     // Auto-register unknown bin
     const count = await SmartBin.countDocuments()
+    const isClientId = mac.toLowerCase().startsWith('smartbin_')
+    const realMac = isClientId ? `unknown_${mac.substring(9)}` : mac
     bin = new SmartBin({
       binId:    `BIN${String(count + 1).padStart(3, '0')}`,
-      mac,
+      mac:      realMac,
+      clientId: isClientId ? mac : undefined,
       name:     `Bin ${count + 1}`,
       location: { latitude: lat, longitude: lon, address: `Auto-discovered (${mac})` },
       capacity: capacity || 100,
@@ -200,13 +222,14 @@ const handleDiscovery = async (data) => {
   await triggerBinAlerts(bin, prev)
 
   // GPS location validation (non-blocking)
-  if (lat != null && lon != null) getLocationService().processGPSUpdate(bin.mac, lat, lon).catch(() => {})
+  const gpsKey = bin.clientId || bin.mac
+  if (lat != null && lon != null) getLocationService().processGPSUpdate(gpsKey, lat, lon).catch(() => {})
 }
 
 // smartbin/bin/<mac>/state
 // { fill, capacity, lat, lon, timestamp }
 const handleBinState = async (mac, data) => {
-  const bin = await SmartBin.findOne({ mac })
+  const bin = await findBinByIdentifier(mac)
   if (!bin) return
 
   const prev = bin.fillLevel
@@ -224,31 +247,30 @@ const handleBinState = async (mac, data) => {
   emitBinUpdate(buildBinPayload(bin))
   await triggerBinAlerts(bin, prev)
   // GPS validation (non-blocking)
-  if (data.lat != null && data.lon != null) getLocationService().processGPSUpdate(mac, data.lat, data.lon).catch(() => {})
+  const gpsKey = bin.clientId || bin.mac
+  if (data.lat != null && data.lon != null) getLocationService().processGPSUpdate(gpsKey, data.lat, data.lon).catch(() => {})
 }
 
 // smartbin/cloud/bin/<mac>/heartbeat
 // { fill, lat, lon, timestamp }
 const handleHeartbeat = async (mac, data) => {
-  const bin = await SmartBin.findOneAndUpdate(
-    { mac },
-    {
-      fillLevel:             data.fill ?? 0,
-      'location.latitude':   data.lat,
-      'location.longitude':  data.lon,
-      lastHeartbeat:         new Date(),
-      lastMqttSeen:          new Date(),
-      isOnline:              true,
-      sensorStatus:          'online',
-      syncStatus:            'synced',
-    },
-    { new: true }
-  )
-  if (bin) {
-    emitBinUpdate(buildBinPayload(bin))
-    // GPS validation (non-blocking)
-    if (data.lat != null && data.lon != null) getLocationService().processGPSUpdate(mac, data.lat, data.lon).catch(() => {})
-  }
+  const bin = await findBinByIdentifier(mac)
+  if (!bin) return
+
+  bin.fillLevel             = data.fill ?? 0
+  bin.location.latitude      = data.lat ?? bin.location.latitude
+  bin.location.longitude     = data.lon ?? bin.location.longitude
+  bin.lastHeartbeat         = new Date()
+  bin.lastMqttSeen          = new Date()
+  bin.isOnline              = true
+  bin.sensorStatus          = 'online'
+  bin.syncStatus            = 'synced'
+
+  await bin.save()
+  emitBinUpdate(buildBinPayload(bin))
+  // GPS validation (non-blocking)
+  const gpsKey = bin.clientId || bin.mac
+  if (data.lat != null && data.lon != null) getLocationService().processGPSUpdate(gpsKey, data.lat, data.lon).catch(() => {})
 }
 
 // devices/<mac>/data  (every 10 seconds)
@@ -258,7 +280,13 @@ const handleHeartbeat = async (mac, data) => {
 const handleDeviceData = async (mac, data) => {
   // Handle UDOM format { binId, fillLevel, status, mqttConnected, lastSeen }
   if (data.fillLevel !== undefined && data.binId) {
-    const bin = await SmartBin.findOne({ $or:[{ binId:data.binId.toUpperCase() },{ mac }] })
+    const bin = await SmartBin.findOne({
+      $or: [
+        { binId: data.binId.toUpperCase() },
+        { mac: mac.toLowerCase() },
+        { clientId: mac }
+      ]
+    })
     if (!bin) return
     const prev = bin.fillLevel
     bin.fillLevel    = Math.min(100, Math.max(0, data.fillLevel))
@@ -282,7 +310,7 @@ const handleDeviceData = async (mac, data) => {
     }
     return
   }
-  const bin = await SmartBin.findOne({ mac })
+  const bin = await findBinByIdentifier(mac)
   if (!bin) return
 
   const prev = bin.fillLevel
@@ -308,20 +336,23 @@ const handleDeviceData = async (mac, data) => {
   await triggerBinAlerts(bin, prev)
 
   // GPS validation (non-blocking)
+  const gpsKey = bin.clientId || bin.mac
   if (data.lat != null && data.lon != null) {
-    getLocationService().processGPSUpdate(mac, data.lat, data.lon).catch(() => {})
+    getLocationService().processGPSUpdate(gpsKey, data.lat, data.lon).catch(() => {})
   }
 }
 
 // smartbin/bin/<mac>/lwt  → "OFFLINE"
 const handleBinOffline = async (mac, payload) => {
   if (payload !== 'OFFLINE') return
-  const bin = await SmartBin.findOneAndUpdate(
-    { mac },
-    { isOnline: false, sensorStatus: 'offline', mqttStatus: 'OFFLINE', syncStatus: 'disconnected', lastMqttSeen: new Date() },
-    { new: true }
-  )
+  const bin = await findBinByIdentifier(mac)
   if (!bin) return
+  bin.isOnline = false
+  bin.sensorStatus = 'offline'
+  bin.mqttStatus = 'OFFLINE'
+  bin.syncStatus = 'disconnected'
+  bin.lastMqttSeen = new Date()
+  await bin.save()
   console.log(`📴 Bin offline via LWT: ${mac} (${bin.binId})`)
   emitBinUpdate({ ...buildBinPayload(bin), isOnline: false, sensorStatus: 'offline' })
 
@@ -330,7 +361,7 @@ const handleBinOffline = async (mac, payload) => {
     title:    `Bin Offline — ${bin.name}`,
     message:  `${bin.name} (${bin.binId}) has gone offline. Check MQTT connection.`,
     type:     'sensor_fault', severity: 'high',
-    bin:      bin._id, binId: bin.binId, mac,
+    bin:      bin._id, binId: bin.binId, mac: bin.mac,
     source:   'mqtt',
   })
 
@@ -355,24 +386,27 @@ const handleBinOffline = async (mac, payload) => {
 
 // devices/<mac>/status/online  → "online" (retained)
 const handleBinOnline = async (mac) => {
-  const bin = await SmartBin.findOneAndUpdate(
-    { mac },
-    { isOnline: true, sensorStatus: 'online', mqttStatus: 'AVAILABLE', syncStatus: 'synced', lastMqttSeen: new Date() },
-    { new: true }
-  )
+  const bin = await findBinByIdentifier(mac)
+  if (!bin) return
+  bin.isOnline = true
+  bin.sensorStatus = 'online'
+  bin.mqttStatus = 'AVAILABLE'
+  bin.syncStatus = 'synced'
+  bin.lastMqttSeen = new Date()
+  await bin.save()
   console.log(`🟢 Bin online: ${mac}`)
-  if (bin) emitBinUpdate(buildBinPayload(bin))
+  emitBinUpdate(buildBinPayload(bin))
 }
 
 // devices/<mac>/response  → command acknowledgement
 const handleCommandResponse = async (mac, data) => {
-  const bin = await SmartBin.findOne({ mac })
+  const bin = await findBinByIdentifier(mac)
   const name = bin?.name || mac
   console.log(`📬 Command response from ${name}:`, data)
   // Emit to dashboard
   emitSystemAlert({
     type:    'command_response',
-    mac,
+    mac:     bin?.mac || mac,
     binId:   bin?.binId,
     binName: name,
     response: data,
@@ -422,6 +456,7 @@ const extractMacDevices = (topic, suffix) => {
 const buildBinPayload = (bin) => ({
   binId:                bin.binId,
   mac:                  bin.mac,
+  clientId:             bin.clientId,
   name:                 bin.name,
   fillLevel:            bin.fillLevel,
   binStatus:            bin.binStatus,

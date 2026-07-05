@@ -260,7 +260,9 @@ export default function Dashboard({ bins, collectors, notifications, setActivePa
               const online = b.isOnline || b.sensorStatus === 'online'
               return (
                 <div key={b.id} className="flex items-center justify-between text-sm">
-                  <span className="text-slate-600 dark:text-slate-400">{b.name}</span>
+                  <span className="text-slate-600 dark:text-slate-400">
+                    {b.name} <span className="text-xs text-slate-400 font-mono">({b.clientId || b.mac})</span>
+                  </span>
                   <span className={`flex items-center gap-1 font-600 text-xs ${online ? 'text-green-500' : 'text-red-400'}`}>
                     <span className={`w-1.5 h-1.5 rounded-full ${online ? 'bg-green-400 animate-pulse' : 'bg-red-400'}`} />
                     {online ? 'Connected' : 'Disconnected'}
@@ -281,7 +283,9 @@ export default function Dashboard({ bins, collectors, notifications, setActivePa
               const derived = online ? 'synced' : (b.syncStatus === 'disconnected' ? 'disconnected' : 'waiting')
               return (
                 <div key={b.id} className="flex items-center justify-between text-sm">
-                  <span className="text-slate-600 dark:text-slate-400">{b.name}</span>
+                  <span className="text-slate-600 dark:text-slate-400">
+                    {b.name} <span className="text-xs text-slate-400 font-mono">({b.clientId || b.mac})</span>
+                  </span>
                   <span className={`font-600 text-xs px-2 py-0.5 rounded-lg ${
                     derived === 'synced'       ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400' :
                     derived === 'disconnected' ? 'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400' :
@@ -373,6 +377,7 @@ export default function Dashboard({ bins, collectors, notifications, setActivePa
                             <div className="pt-1 space-y-0.5">
                               <p>🔋 Fill Level: <strong>{Math.round(fill)}%</strong></p>
                               <p>📡 Connection: <strong>{isOnline ? 'Online' : 'Offline'}</strong></p>
+                              {bin.clientId && <p>🆔 Client ID: <strong className="font-mono">{bin.clientId}</strong></p>}
                               {bin.detectedLocationName && <p>🏫 Nearest: <strong>{bin.detectedLocationName}</strong></p>}
                               {bin.locationDistanceM != null && <p>📏 Dist: <strong>{bin.locationDistanceM}m</strong></p>}
                             </div>

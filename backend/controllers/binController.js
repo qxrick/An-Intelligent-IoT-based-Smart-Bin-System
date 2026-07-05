@@ -16,7 +16,7 @@ exports.getAllBins = async (req, res, next) => {
 
 exports.getBin = async (req, res, next) => {
   try {
-    const bin = await SmartBin.findOne({ $or:[{ binId:req.params.id.toUpperCase() },{ mac:req.params.id }] })
+    const bin = await SmartBin.findOne({ $or:[{ binId:req.params.id.toUpperCase() },{ mac:req.params.id.toLowerCase() },{ clientId:req.params.id }] })
       .populate('assignedCollector','name phone email status')
       .populate('lockedBy','name username')
     if (!bin) return res.status(404).json({ success:false, message:'Bin not found' })
@@ -32,7 +32,7 @@ exports.createBin = async (req, res, next) => {
 exports.updateBin = async (req, res, next) => {
   try {
     const bin = await SmartBin.findOneAndUpdate(
-      { $or:[{ binId:req.params.id.toUpperCase() },{ mac:req.params.id }] },
+      { $or:[{ binId:req.params.id.toUpperCase() },{ mac:req.params.id.toLowerCase() },{ clientId:req.params.id }] },
       { ...req.body, lastUpdated:new Date() }, { new:true, runValidators:true }
     )
     if (!bin) return res.status(404).json({ success:false, message:'Bin not found' })
@@ -43,7 +43,7 @@ exports.updateBin = async (req, res, next) => {
 
 exports.deleteBin = async (req, res, next) => {
   try {
-    const bin = await SmartBin.findOneAndDelete({ $or:[{ binId:req.params.id.toUpperCase() },{ mac:req.params.id }] })
+    const bin = await SmartBin.findOneAndDelete({ $or:[{ binId:req.params.id.toUpperCase() },{ mac:req.params.id.toLowerCase() },{ clientId:req.params.id }] })
     if (!bin) return res.status(404).json({ success:false, message:'Bin not found' })
     res.json({ success:true, message:'Bin deleted' })
   } catch(err) { next(err) }
@@ -51,7 +51,7 @@ exports.deleteBin = async (req, res, next) => {
 
 exports.getBinHistory = async (req, res, next) => {
   try {
-    const bin = await SmartBin.findOne({ $or:[{ binId:req.params.id.toUpperCase() },{ mac:req.params.id }] }).select('history binId name mac')
+    const bin = await SmartBin.findOne({ $or:[{ binId:req.params.id.toUpperCase() },{ mac:req.params.id.toLowerCase() },{ clientId:req.params.id }] }).select('history binId name mac')
     if (!bin) return res.status(404).json({ success:false, message:'Bin not found' })
     const history = bin.history.slice(-(parseInt(req.query.limit)||50)).reverse()
     res.json({ success:true, count:history.length, data:history })
@@ -61,7 +61,7 @@ exports.getBinHistory = async (req, res, next) => {
 exports.assignCollector = async (req, res, next) => {
   try {
     const bin = await SmartBin.findOneAndUpdate(
-      { $or:[{ binId:req.params.id.toUpperCase() },{ mac:req.params.id }] },
+      { $or:[{ binId:req.params.id.toUpperCase() },{ mac:req.params.id.toLowerCase() },{ clientId:req.params.id }] },
       { assignedCollector:req.body.collectorId }, { new:true }
     ).populate('assignedCollector','name phone email')
     if (!bin) return res.status(404).json({ success:false, message:'Bin not found' })
@@ -83,7 +83,7 @@ exports.lockBin = async (req, res, next) => {
     const lockReason = reason === 'Custom Reason' ? customReason : reason
     if (!lockReason) return res.status(400).json({ success:false, message:'Lock reason is required' })
 
-    const bin = await SmartBin.findOne({ $or:[{ binId:req.params.id.toUpperCase() },{ mac:req.params.id }] })
+    const bin = await SmartBin.findOne({ $or:[{ binId:req.params.id.toUpperCase() },{ mac:req.params.id.toLowerCase() },{ clientId:req.params.id }] })
     if (!bin) return res.status(404).json({ success:false, message:'Bin not found' })
     if (bin.isLocked) return res.status(400).json({ success:false, message:'Bin is already locked' })
 
@@ -115,7 +115,7 @@ exports.lockBin = async (req, res, next) => {
 // ── Unlock Bin ────────────────────────────────────────────────
 exports.unlockBin = async (req, res, next) => {
   try {
-    const bin = await SmartBin.findOne({ $or:[{ binId:req.params.id.toUpperCase() },{ mac:req.params.id }] })
+    const bin = await SmartBin.findOne({ $or:[{ binId:req.params.id.toUpperCase() },{ mac:req.params.id.toLowerCase() },{ clientId:req.params.id }] })
     if (!bin) return res.status(404).json({ success:false, message:'Bin not found' })
     if (!bin.isLocked) return res.status(400).json({ success:false, message:'Bin is not locked' })
 

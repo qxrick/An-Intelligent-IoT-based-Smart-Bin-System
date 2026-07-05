@@ -93,6 +93,7 @@ function AppInner() {
     id:           b.binId,
     binId:        b.binId,
     mac:          b.mac,
+    clientId:     b.clientId || '',
     name:         b.name,
     location:     b.location?.building || b.location?.address || 'UDOM Campus',
     // Raw location object (GPS coords + validation)
@@ -180,6 +181,7 @@ function AppInner() {
               fill:                 data.fillLevel            ?? b.fill,
               status:               data.binStatus            ?? b.status,
               sensorStatus:         data.sensorStatus         ?? b.sensorStatus,
+              clientId:             data.clientId             ?? b.clientId,
               isOnline:             data.isOnline             != null ? data.isOnline : b.isOnline,
               syncStatus:           data.syncStatus           ?? b.syncStatus,
               lastMqttSeen:         data.lastMqttSeen         ?? b.lastMqttSeen,

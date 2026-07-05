@@ -12,6 +12,7 @@ const SmartBinSchema = new mongoose.Schema({
   // ── Identifiers ───────────────────────────────────────
   binId:  { type: String, required: true, unique: true, uppercase: true, trim: true },
   mac:    { type: String, lowercase: true, trim: true, index: true },
+  clientId: { type: String, unique: true, sparse: true, trim: true, index: true },
   name:   { type: String, required: true },
 
   // ── UDOM Location ─────────────────────────────────────

@@ -72,13 +72,17 @@ async function validateBinGPS(bin, lat, lon) {
 }
 
 // ── Main entry point — called from mqttManager ────────────────
-// Accepts either mac or binId for flexible MQTT payload support
+// Accepts either mac, clientId or binId for flexible MQTT payload support
 async function processGPSUpdate(macOrBinId, lat, lon) {
   if (lat == null || lon == null) return null
 
-  // Support both MAC address and binId lookup (UDOM MQTT payload has binId)
+  // Support MAC address, clientId, and binId lookup
   const bin = await SmartBin.findOne({
-    $or: [{ mac: macOrBinId }, { binId: macOrBinId?.toUpperCase() }]
+    $or: [
+      { mac: macOrBinId },
+      { clientId: macOrBinId },
+      { binId: macOrBinId?.toUpperCase() }
+    ]
   })
   if (!bin) return null
 
