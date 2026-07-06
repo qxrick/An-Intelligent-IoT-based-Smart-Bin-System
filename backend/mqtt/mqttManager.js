@@ -96,8 +96,12 @@ const connectMQTT = () => {
     emitMqttStatus({ connected: false, reason: 'offline', timestamp: new Date() })
   })
 
-  client.on('message', (topic, payload) => {
-    handleMessage(topic, payload.toString())
+  client.on('message', (topic, payloadBuf) => {
+    const raw = payloadBuf.toString()
+    console.log(`\n📨 MQTT message received`)
+    console.log(`   topic  : ${topic}`)
+    console.log(`   payload: ${raw.length > 300 ? raw.slice(0, 300) + '…' : raw}`)
+    handleMessage(topic, raw)
   })
 
   return client
@@ -117,8 +121,8 @@ const subscribeToTopics = () => {
   ]
   topics.forEach(t => {
     client.subscribe(t, { qos }, (err) => {
-      if (err) console.error(`❌ MQTT subscribe fail: ${t}`, err.message)
-      else     console.log(`   📥 Subscribed: ${t}`)
+      if (err) console.error(`❌ MQTT subscribe failed: ${t} —`, err.message)
+      else     console.log(`   ✅ Subscribed: ${t} (QoS ${qos})`)
     })
   })
 }
@@ -142,7 +146,10 @@ const handleMessage = async (topic, payload) => {
 
     // ── Parse JSON for all other messages ─────────────────
     let data
-    try { data = JSON.parse(payload) } catch {
+    try {
+      data = JSON.parse(payload)
+      console.log(`   ✅ JSON parsed — keys: ${Object.keys(data).join(', ')}`)
+    } catch {
       console.warn(`⚠️  MQTT non-JSON on ${topic}: ${payload}`)
       return
     }
@@ -382,54 +389,154 @@ const handleHeartbeat = async (mac, data) => {
 }
 
 // devices/<mac>/data  (every 10 seconds)
-// Supports both formats:
-//   { fill, lat, lon, alt }                           — MQTT contract format
-//   { binId, fillLevel, status, mqttConnected, lastSeen } — UDOM expected format
+// ─────────────────────────────────────────────────────────────
+// Field alias normalization — ESP32 firmware may use different names:
+//   fill / fillLevel / level / fill_level
+//   lat  / latitude
+//   lon  / longitude / lng
+//   alt  / altitude
+//   id   / deviceId / device_id
+//   clientId / client_id
+//   timestamp / ts / time
+// ─────────────────────────────────────────────────────────────
+const normalizeDevicePayload = (mac, data) => {
+  // Resolve fill level — try every known alias
+  const fill =
+    data.fill       ?? data.fillLevel  ?? data.fill_level ??
+    data.level      ?? data.distance   ?? undefined
+
+  // Resolve GPS coordinates
+  const lat = data.lat ?? data.latitude  ?? undefined
+  const lon = data.lon ?? data.longitude ?? data.lng ?? undefined
+  const alt = data.alt ?? data.altitude  ?? undefined
+
+  // Resolve device identifier (used to find the bin in DB)
+  const deviceId =
+    data.deviceId   ?? data.device_id  ??
+    data.binId      ?? data.id         ?? mac
+
+  // Resolve MQTT client ID
+  const clientId  = data.clientId ?? data.client_id ?? undefined
+
+  // Resolve timestamp
+  const timestamp = data.timestamp ?? data.ts ?? data.time ?? new Date().toISOString()
+
+  console.log(`   🔍 Normalized payload — fill:${fill} lat:${lat} lon:${lon} alt:${alt} deviceId:${deviceId} clientId:${clientId}`)
+
+  return { fill, lat, lon, alt, deviceId, clientId, timestamp }
+}
+
 const handleDeviceData = async (mac, data) => {
-  // Handle UDOM format { binId, fillLevel, status, mqttConnected, lastSeen }
-  if (data.fillLevel !== undefined && data.binId) {
-    // BUG FIX: also search by clientId using data.binId (not just mac)
-    // A bin registered via discovery with clientId="SmartBin_XXX" would not match
-    // { clientId: mac } if mac is the raw hardware MAC address
-    const bin = await SmartBin.findOne({
-      $or: [
-        { binId: data.binId.toUpperCase() },
-        { mac: mac.toLowerCase() },
-        { clientId: mac },
-        { clientId: data.binId }
-      ]
-    })
-    if (!bin) return
-    const prev = bin.fillLevel
-    bin.fillLevel    = Math.min(100, Math.max(0, data.fillLevel))
-    bin.isOnline     = data.mqttConnected !== false
-    bin.sensorStatus = bin.isOnline ? 'online' : 'offline'
-    bin.syncStatus   = 'synced'
-    bin.lastMqttSeen = new Date()
-    bin.history.push({
-      fillLevel: bin.fillLevel,
-      latitude:  data.latitude,
-      longitude: data.longitude,
-      source:    'mqtt',
-      timestamp: new Date()
-    })
-    await bin.save()
-    emitBinUpdate(buildBinPayload(bin))
-    await triggerBinAlerts(bin, prev)
-    // GPS validation for UDOM format — use binId as the key
-    if (data.latitude != null && data.longitude != null) {
-      getLocationService().processGPSUpdate(bin.binId, data.latitude, data.longitude).catch(() => {})
+  console.log(`🗂️  handleDeviceData — topic MAC: ${mac}`)
+
+  // ── Normalize all field aliases ───────────────────────────
+  const { fill, lat, lon, alt, deviceId, clientId, timestamp } = normalizeDevicePayload(mac, data)
+
+  // ── Attempt to find the bin using multiple identifiers ────
+  // Search order: MAC from topic, deviceId from payload, clientId from payload
+  let bin = await findBinByIdentifier(mac)
+
+  if (!bin && deviceId && deviceId !== mac) {
+    console.log(`   🔎 MAC lookup failed, trying deviceId: ${deviceId}`)
+    bin = await findBinByIdentifier(deviceId)
+  }
+
+  if (!bin && clientId) {
+    console.log(`   🔎 deviceId lookup failed, trying clientId: ${clientId}`)
+    bin = await SmartBin.findOne({ clientId })
+  }
+
+  // ── Auto-register unknown device ──────────────────────────
+  // If the bin still isn't found, auto-create it so no data is lost.
+  // This mirrors handleDiscovery but uses simpler logic for data-only messages.
+  if (!bin) {
+    console.log(`⚠️  No bin found for MAC=${mac} deviceId=${deviceId} — auto-registering…`)
+    const primaryId = clientId || deviceId || mac
+
+    // Serialize per-device to prevent race conditions
+    if (_registrationLocks.has(primaryId)) {
+      await _registrationLocks.get(primaryId)
+      // After lock resolves, try lookup again
+      bin = await findBinByIdentifier(primaryId)
     }
+
+    if (!bin) {
+      let resolveLock
+      const lockPromise = new Promise(resolve => { resolveLock = resolve })
+      _registrationLocks.set(primaryId, lockPromise)
+
+      try {
+        let binId, name, attempt = 0
+        while (true) {
+          attempt++
+          const count = await SmartBin.countDocuments()
+          const seq   = count + attempt
+          binId = `BIN${String(seq).padStart(3, '0')}`
+          name  = `Bin ${seq}`
+          const taken = await SmartBin.findOne({ binId })
+          if (!taken) break
+          if (attempt > 20) { binId = `BIN${Date.now()}`; name = `Bin (${mac})`; break }
+        }
+
+        const macLower = mac.toLowerCase()
+        const newBinData = {
+          binId,
+          mac:      macLower,
+          clientId: clientId || undefined,
+          name,
+          location: {
+            latitude:  lat  ?? -6.2175,
+            longitude: lon  ?? 35.8150,
+            address:   `Auto-registered from data topic (${mac})`,
+          },
+          fillLevel:    fill ?? 0,
+          capacity:     100,
+          isOnline:     true,
+          sensorStatus: 'online',
+          syncStatus:   'synced',
+          lastMqttSeen: new Date(),
+        }
+
+        try {
+          bin = await SmartBin.create(newBinData)
+          console.log(`🆕 Auto-registered new bin: ${mac} → ${bin.binId} ("${bin.name}")`)
+
+          // Emit 'new_bin' so dashboard adds a new card immediately
+          const { getIO } = require('../socket/socketManager')
+          getIO()?.emit('new_bin', buildBinPayload(bin))
+        } catch (createErr) {
+          if (createErr.code === 11000) {
+            console.warn(`⚠️  Duplicate key on auto-register for ${mac}, finding existing…`)
+            await new Promise(r => setTimeout(r, 200))
+            bin = await findBinByIdentifier(mac)
+            if (!bin) { console.error(`❌ Cannot find or create bin for ${mac} — dropping`); return }
+          } else {
+            throw createErr
+          }
+        }
+      } finally {
+        _registrationLocks.delete(primaryId)
+        resolveLock()
+      }
+    }
+  }
+
+  if (!bin) {
+    console.error(`❌ handleDeviceData: bin not found and auto-registration failed for MAC=${mac}`)
     return
   }
-  const bin = await findBinByIdentifier(mac)
-  if (!bin) return
 
+  console.log(`   ✅ Bin matched: ${bin.binId} ("${bin.name}")`)
+
+  // ── Update bin fields ──────────────────────────────────────
   const prev = bin.fillLevel
-  if (data.fill !== undefined) bin.fillLevel          = data.fill
-  if (data.lat  !== undefined) bin.location.latitude  = data.lat
-  if (data.lon  !== undefined) bin.location.longitude = data.lon
-  if (data.alt  !== undefined) bin.location.altitude  = data.alt
+
+  if (fill    !== undefined) bin.fillLevel          = Math.min(100, Math.max(0, fill))
+  if (lat     !== undefined) bin.location.latitude  = lat
+  if (lon     !== undefined) bin.location.longitude = lon
+  if (alt     !== undefined) bin.location.altitude  = alt
+  if (clientId)              bin.clientId           = clientId
+
   bin.lastMqttSeen = new Date()
   bin.isOnline     = true
   bin.sensorStatus = 'online'
@@ -437,20 +544,27 @@ const handleDeviceData = async (mac, data) => {
 
   bin.history.push({
     fillLevel:  bin.fillLevel,
-    latitude:   data.lat,
-    longitude:  data.lon,
-    altitude:   data.alt,
+    latitude:   lat,
+    longitude:  lon,
+    altitude:   alt,
     source:     'mqtt',
-    timestamp:  new Date(),
+    timestamp:  new Date(timestamp),
   })
+
+  console.log(`   💾 Saving DB update — fillLevel: ${bin.fillLevel}%`)
   await bin.save()
-  emitBinUpdate(buildBinPayload(bin))
+  console.log(`   ✅ DB saved — ${bin.binId}`)
+
+  const payload = buildBinPayload(bin)
+  console.log(`   📡 Emitting bin_update to dashboard — binId: ${payload.binId}`)
+  emitBinUpdate(payload)
+
   await triggerBinAlerts(bin, prev)
 
   // GPS validation (non-blocking)
   const gpsKey = bin.clientId || bin.mac
-  if (data.lat != null && data.lon != null) {
-    getLocationService().processGPSUpdate(gpsKey, data.lat, data.lon).catch(() => {})
+  if (lat != null && lon != null) {
+    getLocationService().processGPSUpdate(gpsKey, lat, lon).catch(() => {})
   }
 }
 

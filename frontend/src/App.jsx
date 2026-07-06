@@ -1,7 +1,7 @@
 // ── App.jsx — Real Backend Connected Version ──────────────────
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { AuthProvider, useAuth } from './context/AuthContext'
-import { getSocket }             from './api/socket'
+import { connectSocket, getSocket } from './api/socket'
 import { binAPI, notifAPI, collectorAPI, messageAPI, locationAPI } from './api/services'
 
 import LoginPage         from './components/LoginPage.jsx'
@@ -170,21 +170,33 @@ function AppInner() {
 
   // ── Socket.IO real-time events ────────────────────────────
   useEffect(() => {
-    const socket = getSocket()
-    if (!socket) return
+    // ── CRITICAL: connectSocket() must be called here to initialise the
+    //   socket. Without this call, getSocket() always returns null and
+    //   every listener below is silently lost.
+    const socket = connectSocket()
+    if (!socket) {
+      console.error('❌ Socket.IO: connectSocket() returned null — real-time events disabled')
+      return
+    }
 
-    // Live bin update from ESP32 → backend → socket
-    socket.on('bin_update', (data) => {
+    console.log('📡 Registering Socket.IO event listeners…')
+
+    // ── Live bin update: ESP32 → MQTT → backend → socket.io → here ──
+    const onBinUpdate = (data) => {
+      console.log('📦 [socket] bin_update received:', data.binId, '| fill:', data.fillLevel, '| online:', data.isOnline)
       setBins(prev => {
         let found = false
         const updated = prev.map(b => {
-          if (b.id !== data.binId) return b
+          // Match by binId (primary key used by backend emitBinUpdate)
+          if (b.id !== data.binId && b.binId !== data.binId) return b
           found = true
           return { ...b,
             fill:                 data.fillLevel            ?? b.fill,
             status:               data.binStatus            ?? b.status,
+            mqttStatus:           data.mqttStatus           ?? b.mqttStatus,
             sensorStatus:         data.sensorStatus         ?? b.sensorStatus,
             clientId:             data.clientId             ?? b.clientId,
+            mac:                  data.mac                  ?? b.mac,
             isOnline:             data.isOnline             != null ? data.isOnline : b.isOnline,
             syncStatus:           data.syncStatus           ?? b.syncStatus,
             lastMqttSeen:         data.lastMqttSeen         ?? b.lastMqttSeen,
@@ -195,45 +207,45 @@ function AppInner() {
             detectedLocationCode: data.detectedLocationCode ?? b.detectedLocationCode,
             locationDistanceM:    data.locationDistanceM    ?? b.locationDistanceM,
             locationCheckedAt:    data.locationCheckedAt    ?? b.locationCheckedAt,
-            lastUpdated:  new Date() }
+            lastUpdated:  new Date(),
+          }
         })
 
-        // If this binId isn't in our list yet (newly connected device),
-        // fetch its full record from the API and append it
+        // If this binId isn't in our list yet, fetch it from the API
         if (!found && data.binId) {
+          console.log('🆕 Unknown bin in bin_update, fetching from API:', data.binId)
           binAPI.getOne(data.binId).then(res => {
             const nb = normBin(res.data.data)
             setBins(current => {
-              // Double-check it still isn't there (avoid duplicates)
               if (current.some(b => b.id === nb.id)) return current
               return [...current, nb]
             })
           }).catch(() => {
-            // Fallback: build a minimal entry from the socket payload so the bin
-            // shows up immediately even if the API call fails
+            // API failed — build a minimal entry directly from socket payload
+            console.warn('⚠️  API fetch failed, building bin from socket payload:', data.binId)
             const nb = {
-              _id:          data._id || data.binId,
-              id:           data.binId,
-              binId:        data.binId,
-              mac:          data.mac || '',
-              clientId:     data.clientId || '',
-              name:         data.name || data.binId,
-              location:     data.location?.building || data.location?.address || 'UDOM Campus',
+              _id:                  data._id || data.binId,
+              id:                   data.binId,
+              binId:                data.binId,
+              mac:                  data.mac || '',
+              clientId:             data.clientId || '',
+              name:                 data.name || data.binId,
+              location:             data.location?.building || data.location?.address || 'UDOM Campus',
               locationRaw:          data.location,
               locationStatus:       data.locationStatus       || 'unknown',
               detectedLocationName: data.detectedLocationName || '',
               detectedLocationCode: data.detectedLocationCode || '',
               locationDistanceM:    data.locationDistanceM    ?? 0,
-              fill:         data.fillLevel  ?? 0,
-              status:       data.binStatus  || 'empty',
-              mqttStatus:   data.mqttStatus || 'AVAILABLE',
-              sensorStatus: data.sensorStatus || 'online',
-              isOnline:     data.isOnline    ?? true,
-              isLocked:     false,
-              lockReason:   '',
-              syncStatus:   data.syncStatus  || 'synced',
-              lastUpdated:  new Date(),
-              lastMqttSeen: data.lastMqttSeen,
+              fill:                 data.fillLevel  ?? 0,
+              status:               data.binStatus  || 'empty',
+              mqttStatus:           data.mqttStatus || 'AVAILABLE',
+              sensorStatus:         data.sensorStatus || 'online',
+              isOnline:             data.isOnline    ?? true,
+              isLocked:             false,
+              lockReason:           '',
+              syncStatus:           data.syncStatus  || 'synced',
+              lastUpdated:          new Date(),
+              lastMqttSeen:         data.lastMqttSeen,
             }
             setBins(current => {
               if (current.some(b => b.id === nb.id)) return current
@@ -244,95 +256,111 @@ function AppInner() {
 
         return updated
       })
-    })
+    }
 
-    // New device auto-registered via MQTT discovery
-    socket.on('new_bin', (data) => {
+    // ── New bin auto-discovered via MQTT ─────────────────────────
+    const onNewBin = (data) => {
+      console.log('🆕 [socket] new_bin received:', data.binId, data.name)
       setBins(prev => {
-        if (prev.some(b => b.id === data.binId)) return prev  // already in list
+        if (prev.some(b => b.id === data.binId || b.binId === data.binId)) return prev
         const nb = {
-          _id:          data._id || data.binId,
-          id:           data.binId,
-          binId:        data.binId,
-          mac:          data.mac || '',
-          clientId:     data.clientId || '',
-          name:         data.name || data.binId,
-          location:     data.location?.building || data.location?.address || 'UDOM Campus',
+          _id:                  data._id || data.binId,
+          id:                   data.binId,
+          binId:                data.binId,
+          mac:                  data.mac || '',
+          clientId:             data.clientId || '',
+          name:                 data.name || data.binId,
+          location:             data.location?.building || data.location?.address || 'UDOM Campus',
           locationRaw:          data.location,
           locationStatus:       data.locationStatus       || 'unknown',
           detectedLocationName: data.detectedLocationName || '',
           detectedLocationCode: data.detectedLocationCode || '',
           locationDistanceM:    data.locationDistanceM    ?? 0,
-          fill:         data.fillLevel  ?? 0,
-          status:       data.binStatus  || 'empty',
-          mqttStatus:   data.mqttStatus || 'AVAILABLE',
-          sensorStatus: data.sensorStatus || 'online',
-          isOnline:     data.isOnline    ?? true,
-          isLocked:     false,
-          lockReason:   '',
-          syncStatus:   data.syncStatus  || 'synced',
-          lastUpdated:  new Date(),
-          lastMqttSeen: data.lastMqttSeen,
+          fill:                 data.fillLevel  ?? 0,
+          status:               data.binStatus  || 'empty',
+          mqttStatus:           data.mqttStatus || 'AVAILABLE',
+          sensorStatus:         data.sensorStatus || 'online',
+          isOnline:             data.isOnline    ?? true,
+          isLocked:             false,
+          lockReason:           '',
+          syncStatus:           data.syncStatus  || 'synced',
+          lastUpdated:          new Date(),
+          lastMqttSeen:         data.lastMqttSeen,
         }
-        console.log('🆕 New bin detected via MQTT:', nb.id, nb.name)
         return [...prev, nb]
       })
-    })
+    }
 
-    // Incoming alert/notification from backend
-    socket.on('new_alert', (notif) => {
+    // ── Incoming alert/notification ───────────────────────────────
+    const onNewAlert = (notif) => {
+      console.log('🔔 [socket] new_alert received:', notif.title)
       addNotification(notif)
-    })
+    }
 
-    // Collector status change
-    socket.on('collector_status_update', ({ collectorId, isOnline }) => {
+    // ── Collector status change ───────────────────────────────────
+    const onCollectorStatus = ({ collectorId, isOnline }) => {
+      console.log('👤 [socket] collector_status_update:', collectorId, isOnline)
       setCollectors(prev => prev.map(c =>
         (c._id === collectorId || c.id === collectorId)
           ? { ...c, isOnline, status: isOnline ? 'Active' : 'Offline' }
           : c
       ))
-    })
+    }
 
-    // Incoming message
-    socket.on('new_message', (msg) => {
+    // ── Incoming message ──────────────────────────────────────────
+    const onNewMessage = (msg) => {
+      console.log('💬 [socket] new_message received from:', msg.sender?.name)
       setMessages(prev => [...prev, msg])
       addToast({ type: 'info', title: `Message from ${msg.sender?.name || 'System'}`, text: msg.body?.slice(0, 60) })
-    })
+    }
 
-    // New notification pushed from backend
-    socket.on('new_notification', (notif) => {
+    // ── New notification pushed from backend ──────────────────────
+    const onNewNotification = (notif) => {
+      console.log('🔔 [socket] new_notification received:', notif.title)
       setNotifications(prev => [notif, ...prev])
       addToast({ type: 'warning', title: notif.title, text: notif.message })
       playAlert()
-    })
+    }
 
-    // MQTT command response from hardware (e.g. open_lid ack)
-    socket.on('system_alert', (data) => {
+    // ── MQTT command response from hardware ───────────────────────
+    const onSystemAlert = (data) => {
+      console.log('⚙️  [socket] system_alert received:', data.type)
       if (data.type === 'command_response') {
         const status = data.response?.status === 'ok' ? 'success' : 'info'
         addToast({ type: status, title: `${data.binName || data.mac} responded`, text: data.response?.message || JSON.stringify(data.response) })
       }
-    })
+    }
 
-    // MQTT broker connection status
-    socket.on('mqtt_status', (data) => {
-      console.log('MQTT status:', data)
+    // ── MQTT broker connection status ─────────────────────────────
+    const onMqttStatus = (data) => {
+      console.log('📡 [socket] mqtt_status received:', data)
       setMqttConnected(data.connected ?? true)
       if (!data.connected) {
-        // Mark all bins as disconnected when MQTT broker drops
         setBins(prev => prev.map(b => ({ ...b, isOnline: false, syncStatus: 'disconnected' })))
       }
-    })
+    }
+
+    // Register all listeners
+    socket.on('bin_update',              onBinUpdate)
+    socket.on('new_bin',                 onNewBin)
+    socket.on('new_alert',               onNewAlert)
+    socket.on('collector_status_update', onCollectorStatus)
+    socket.on('new_message',             onNewMessage)
+    socket.on('new_notification',        onNewNotification)
+    socket.on('system_alert',            onSystemAlert)
+    socket.on('mqtt_status',             onMqttStatus)
+
+    console.log('✅ Socket.IO event listeners registered')
 
     return () => {
-      socket.off('bin_update')
-      socket.off('new_bin')
-      socket.off('new_alert')
-      socket.off('collector_status_update')
-      socket.off('new_message')
-      socket.off('new_notification')
-      socket.off('system_alert')
-      socket.off('mqtt_status')
+      socket.off('bin_update',              onBinUpdate)
+      socket.off('new_bin',                 onNewBin)
+      socket.off('new_alert',               onNewAlert)
+      socket.off('collector_status_update', onCollectorStatus)
+      socket.off('new_message',             onNewMessage)
+      socket.off('new_notification',        onNewNotification)
+      socket.off('system_alert',            onSystemAlert)
+      socket.off('mqtt_status',             onMqttStatus)
     }
   }, [addNotification, addToast, playAlert])
 

@@ -9,7 +9,17 @@ import {
   CheckCircle, AlertTriangle, Navigation, Wifi, WifiOff,
   Layers, Users, RefreshCw, Target, Radio, Building2,
 } from 'lucide-react'
+import { MapContainer, TileLayer, Marker, Popup, Circle, useMapEvents } from 'react-leaflet'
 import { locationAPI, binAPI } from '../api/services'
+
+function LocationPicker({ position, onLocationSelect }) {
+  useMapEvents({
+    click(e) {
+      onLocationSelect(e.latlng.lat, e.latlng.lng)
+    }
+  })
+  return position ? <Marker position={position} /> : null
+}
 
 // ── Helpers ──────────────────────────────────────────────────
 const STATUS_COLORS = {
@@ -137,9 +147,22 @@ function LocationModal({ location, bins, onClose, onSave }) {
             <p className="text-xs font-700 text-slate-500 dark:text-slate-400 uppercase tracking-wide flex items-center gap-1">
               <Navigation size={11} /> GPS Coordinates (UDOM Campus)
             </p>
+            <div className="h-48 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 mb-3 relative z-0">
+              <MapContainer center={[form.latitude || -6.2154, form.longitude || 35.8080]} zoom={15} style={{ height: '100%', width: '100%' }}>
+                <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+                <LocationPicker 
+                  position={form.latitude && form.longitude ? [form.latitude, form.longitude] : null}
+                  onLocationSelect={(lat, lng) => setForm(f => ({ ...f, latitude: lat, longitude: lng }))}
+                />
+                {form.latitude && form.longitude && form.geofenceRadius && (
+                  <Circle center={[form.latitude, form.longitude]} radius={form.geofenceRadius} pathOptions={{ color: '#0ea5e9', fillColor: '#0ea5e9', fillOpacity: 0.2 }} />
+                )}
+              </MapContainer>
+              <div className="absolute top-2 right-2 bg-white dark:bg-slate-900 text-xs font-600 px-2 py-1 rounded shadow-md pointer-events-none z-[1000]">Click map to pick</div>
+            </div>
             <div className="grid grid-cols-2 gap-3">
-              {field('latitude',  'Latitude',  'number', { placeholder: '-6.1722' })}
-              {field('longitude', 'Longitude', 'number', { placeholder: '35.7395' })}
+              {field('latitude',  'Latitude',  'number', { placeholder: '-6.2154', step: '0.000001' })}
+              {field('longitude', 'Longitude', 'number', { placeholder: '35.8080', step: '0.000001' })}
             </div>
             <div>
               <label className="block text-xs font-600 text-slate-600 dark:text-slate-400 mb-1">
@@ -505,7 +528,7 @@ export default function LocationManagement({ addToast, backendOnline }) {
         </select>
       </div>
 
-      {/* Location grid */}
+      {/* Location grid and Map */}
       {loading ? (
         <div className="flex items-center justify-center py-16">
           <RefreshCw size={22} className="text-brand-400 animate-spin" />
@@ -513,17 +536,48 @@ export default function LocationManagement({ addToast, backendOnline }) {
       ) : filtered.length === 0 ? (
         <EmptyState onAdd={() => setShowModal(true)} />
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {filtered.map(loc => (
-            <LocationCard
-              key={loc._id}
-              loc={loc}
-              allBins={allBins}
-              onEdit={l => { setEditLoc(l); setShowModal(true) }}
-              onDelete={l => setDeleteLoc(l)}
-              onRefresh={fetchData}
-            />
-          ))}
+        <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
+          <div className="lg:col-span-2 space-y-4 max-h-[600px] overflow-y-auto pr-1">
+            {filtered.map(loc => (
+              <LocationCard
+                key={loc._id}
+                loc={loc}
+                allBins={allBins}
+                onEdit={l => { setEditLoc(l); setShowModal(true) }}
+                onDelete={l => setDeleteLoc(l)}
+                onRefresh={fetchData}
+              />
+            ))}
+          </div>
+          <div className="lg:col-span-3 h-[600px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 relative z-0 shadow-lg">
+            <MapContainer 
+              center={filtered.length > 0 ? [filtered[0].latitude || -6.2154, filtered[0].longitude || 35.8080] : [-6.2154, 35.8080]} 
+              zoom={14} 
+              style={{ height: '100%', width: '100%' }}
+            >
+              <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+              {filtered.map(loc => (
+                loc.latitude && loc.longitude && (
+                  <React.Fragment key={loc._id}>
+                    <Marker position={[loc.latitude, loc.longitude]}>
+                      <Popup>
+                        <div className="text-center font-sans">
+                          <p className="font-800 text-slate-900">{loc.name}</p>
+                          <p className="text-xs font-600 text-slate-500">{loc.code} · {loc.zone}</p>
+                          <p className="text-xs text-slate-400 mt-1">{loc.assignedBins?.length || 0} bins</p>
+                        </div>
+                      </Popup>
+                    </Marker>
+                    <Circle 
+                      center={[loc.latitude, loc.longitude]} 
+                      radius={loc.geofenceRadius || 50} 
+                      pathOptions={{ color: '#10b981', fillColor: '#10b981', fillOpacity: 0.15, weight: 2 }} 
+                    />
+                  </React.Fragment>
+                )
+              ))}
+            </MapContainer>
+          </div>
         </div>
       )}
 

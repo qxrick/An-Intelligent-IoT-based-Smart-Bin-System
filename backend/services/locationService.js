@@ -71,6 +71,21 @@ async function validateBinGPS(bin, lat, lon) {
   }
 }
 
+// ── Campus bounds (CIVE Campus, UDOM) ─────────────────────────
+const CAMPUS_BOUNDS = {
+  minLat: -6.220,
+  maxLat: -6.210,
+  minLon: 35.805,
+  maxLon: 35.817
+}
+
+function isInsideCampus(lat, lon) {
+  return lat >= CAMPUS_BOUNDS.minLat &&
+         lat <= CAMPUS_BOUNDS.maxLat &&
+         lon >= CAMPUS_BOUNDS.minLon &&
+         lon <= CAMPUS_BOUNDS.maxLon
+}
+
 // ── Main entry point — called from mqttManager ────────────────
 // Accepts either mac, clientId or binId for flexible MQTT payload support
 async function processGPSUpdate(macOrBinId, lat, lon) {
@@ -86,19 +101,28 @@ async function processGPSUpdate(macOrBinId, lat, lon) {
   })
   if (!bin) return null
 
+  const inside = isInsideCampus(lat, lon)
   const validation = await validateBinGPS(bin, lat, lon)
   const prev        = bin.locationStatus
 
   // Update bin GPS + validation result
   bin.location.latitude    = lat
   bin.location.longitude   = lon
-  bin.locationStatus       = validation.status
-  bin.detectedLocationName = validation.nearestLocation?.name || ''
-  bin.detectedLocationCode = validation.nearestLocation?.code || ''
-  bin.locationDistanceM    = validation.distanceM ?? 0
   bin.locationCheckedAt    = new Date()
 
-  if (validation.status === 'mismatch') {
+  if (!inside) {
+    bin.locationStatus       = 'mismatch'
+    bin.detectedLocationName = 'Outside CIVE Campus'
+    bin.detectedLocationCode = 'OUTSIDE'
+    bin.locationDistanceM    = validation.distanceM ?? 0
+  } else {
+    bin.locationStatus       = validation.status
+    bin.detectedLocationName = validation.nearestLocation?.name || ''
+    bin.detectedLocationCode = validation.nearestLocation?.code || ''
+    bin.locationDistanceM    = validation.distanceM ?? 0
+  }
+
+  if (bin.locationStatus === 'mismatch') {
     bin.locationMismatchAt = new Date()
   }
 
@@ -112,61 +136,65 @@ async function processGPSUpdate(macOrBinId, lat, lon) {
     binId:            bin.binId,
     binName:          bin.name,
     mac:              bin.mac,
-    status:           validation.status,
+    status:           bin.locationStatus,
     lat,  lon,
-    nearestLocation:  validation.nearestLocation?.name,
+    nearestLocation:  bin.detectedLocationName,
     assignedLocation: validation.assignedLocation?.name,
-    distanceM:        validation.distanceM,
+    distanceM:        bin.locationDistanceM,
     timestamp:        new Date(),
   })
 
   // ── Mismatch: generate notification + SMS alert ──────────
-  if (validation.status === 'mismatch' && prev !== 'mismatch') {
-    const { createNotification } = require('./notificationService')
-    await createNotification({
-      title:    `Location Mismatch — ${bin.name}`,
-      message:  `${bin.name} (${bin.binId}) detected at "${validation.nearestLocation?.name}" but assigned to "${validation.assignedLocation?.name}". Distance from assigned: ${validation.distanceM}m.`,
-      type:     'location_mismatch',
-      severity: 'high',
-      bin:      bin._id,
-      binId:    bin.binId,
-      mac:      bin.mac,
-      source:   'mqtt',
-    })
-    console.log(`⚠️  Location mismatch: ${bin.binId} — ${validation.distanceM}m from assigned`)
+  if (bin.locationStatus === 'mismatch' && prev !== 'mismatch') {
+    // Only notify/alert if not explicitly outside CIVE campus bounds
+    if (bin.detectedLocationName !== 'Outside CIVE Campus') {
+      const { createNotification } = require('./notificationService')
+      await createNotification({
+        title:    `Location Mismatch — ${bin.name}`,
+        message:  `${bin.name} (${bin.binId}) detected at "${bin.detectedLocationName}" but assigned to "${validation.assignedLocation?.name}". Distance from assigned: ${bin.locationDistanceM}m.`,
+        type:     'location_mismatch',
+        severity: 'high',
+        bin:      bin._id,
+        binId:    bin.binId,
+        mac:      bin.mac,
+        source:   'mqtt',
+      })
+      console.log(`⚠️  Location mismatch: ${bin.binId} — ${bin.locationDistanceM}m from assigned`)
 
-    // Auto SMS: notify the assigned collector about the mismatch
-    try {
-      const { sendSMS, SMS_TEMPLATES } = require('./smsService')
-      const Collector = require('../models/Collector')
-      let collector = null
-      if (bin.assignedCollector) {
-        collector = await Collector.findById(bin.assignedCollector)
+      // Auto SMS: notify the assigned collector about the mismatch
+      try {
+        const { sendSMS, SMS_TEMPLATES } = require('./smsService')
+        const Collector = require('../models/Collector')
+        let collector = null
+        if (bin.assignedCollector) {
+          collector = await Collector.findById(bin.assignedCollector)
+        }
+        if (!collector || collector.status !== 'active') {
+          collector = await Collector.findOne({ name: /evaline/i })
+        }
+        if (collector) {
+          const assignedName = validation.assignedLocation?.name || 'assigned area'
+          const detectedName = bin.detectedLocationName || 'unknown location'
+          await sendSMS(
+            collector.phone,
+            SMS_TEMPLATES.LOCATION_MISMATCH(bin.name, assignedName, detectedName, bin.locationDistanceM),
+            {
+              collectorName:    collector.name,
+              assignedBin:      bin.binId,
+              messageType:      'location_mismatch',
+              relatedBin:       bin._id,
+              relatedCollector: collector._id,
+              triggeredBy:      'auto',
+              triggeredByUser:  'System',
+            }
+          )
+        }
+      } catch (err) {
+        console.error('Location mismatch SMS error:', err.message)
       }
-      if (!collector || collector.status !== 'active') {
-        collector = await Collector.findOne({ name: /evaline/i })
-      }
-      if (collector) {
-        const assignedName = validation.assignedLocation?.name || 'assigned area'
-        const detectedName = validation.nearestLocation?.name  || 'unknown location'
-        await sendSMS(
-          collector.phone,
-          SMS_TEMPLATES.LOCATION_MISMATCH(bin.name, assignedName, detectedName, validation.distanceM),
-          {
-            collectorName:    collector.name,
-            assignedBin:      bin.binId,
-            messageType:      'location_mismatch',
-            relatedBin:       bin._id,
-            relatedCollector: collector._id,
-            triggeredBy:      'auto',
-            triggeredByUser:  'System',
-          }
-        )
-      }
-    } catch (err) {
-      console.error('Location mismatch SMS error:', err.message)
     }
   }
+
 
   // ── Verified (transitioning from mismatch): log recovery ──
   if (validation.status === 'verified' && prev === 'mismatch') {

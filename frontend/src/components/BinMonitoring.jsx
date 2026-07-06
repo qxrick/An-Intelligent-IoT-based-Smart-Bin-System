@@ -104,7 +104,7 @@ function DetailModal({ bin, onClose }) {
         <div className="flex items-start justify-between mb-5">
           <div>
             <h2 className="text-xl font-700 text-slate-900 dark:text-white">{bin.name}</h2>
-            <div className="flex items-center gap-1 text-sm text-slate-400 mt-0.5"><MapPin size={13} />{bin.location || 'UDOM Campus'}</div>
+            <div className="flex items-center gap-1 text-sm text-slate-400 mt-0.5"><MapPin size={13} />{bin.detectedLocationName || bin.location || 'UDOM Campus'}</div>
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-slate-600 text-2xl leading-none">×</button>
         </div>
@@ -283,7 +283,7 @@ export default function BinMonitoring({ bins, setBins, addToast, addNotification
                     <h3 className="font-700 text-slate-900 dark:text-white text-lg">{bin.name}</h3>
                   </div>
                   <div className="flex items-center gap-1 text-xs text-slate-400 mt-0.5">
-                    <MapPin size={11} /><span>{bin.location}</span>
+                    <MapPin size={11} /><span>{bin.detectedLocationName || bin.location || 'UDOM Campus'}</span>
                   </div>
                   {/* Location status badge */}
                   {bin.locationStatus && bin.locationStatus !== 'unknown' && (

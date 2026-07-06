@@ -6,18 +6,24 @@ const SmartBin  = require('../models/SmartBin')
 
 // ── Seed default UDOM locations (called on first boot) ────────
 const DEFAULT_LOCATIONS = [
-  { name: 'New Block 1',          code: 'NB1',  latitude: -6.2185, longitude: 35.8140, geofenceRadius: 60, zone: 'CIVE Zone', description: 'CIVE Block 1 — Department of Computer Science' },
-  { name: 'New Block 2',          code: 'NB2',  latitude: -6.2172, longitude: 35.8148, geofenceRadius: 60, zone: 'CIVE Zone', description: 'CIVE Block 2 — Dean\'s Office and Lab Complexes' },
-  { name: 'New Block 3',          code: 'NB3',  latitude: -6.2166, longitude: 35.8156, geofenceRadius: 60, zone: 'CIVE Zone', description: 'CIVE Block 3 — Lecture Halls and IT Infrastructure' },
-  { name: 'Main Library',         code: 'LIB',  latitude: -6.2190, longitude: 35.8130, geofenceRadius: 80, zone: 'CIVE Academic Core', description: 'CIVE Campus Library Annex' },
-  { name: 'Administration Block', code: 'ADM',  latitude: -6.2160, longitude: 35.8122, geofenceRadius: 70, zone: 'CIVE Academic Core', description: 'CIVE Administration Offices' },
-  { name: 'Science Complex',      code: 'SCI',  latitude: -6.2202, longitude: 35.8165, geofenceRadius: 80, zone: 'CIVE Lab Zone',  description: 'Faculty of Natural & Applied Sciences Labs' },
-  { name: 'Student Centre',       code: 'STC',  latitude: -6.2190, longitude: 35.8150, geofenceRadius: 70, zone: 'CIVE Student Zone', description: 'CIVE Student Centre Canteen' },
-  { name: 'Sports Complex',       code: 'SPT',  latitude: -6.2220, longitude: 35.8120, geofenceRadius: 100,zone: 'CIVE Sports Zone',  description: 'CIVE Sports Ground and Recreational Area' },
+  { name: 'Block 1 37 A',          code: 'B37A', latitude: -6.215430, longitude: 35.813720, geofenceRadius: 60,  zone: 'CIVE Block 1', description: 'CIVE Block 1 Room 37 A' },
+  { name: 'Block 1',               code: 'NB1',  latitude: -6.212494, longitude: 35.814347, geofenceRadius: 60,  zone: 'CIVE Block 1', description: 'CIVE New Block 1 Complex' },
+  { name: 'Ecowater',              code: 'ECO',  latitude: -6.216100, longitude: 35.813000, geofenceRadius: 60,  zone: 'CIVE Utilities', description: 'CIVE Ecowater station' },
+  { name: 'CIVE Library',          code: 'LIB',  latitude: -6.216030, longitude: 35.812565, geofenceRadius: 60,  zone: 'CIVE Core', description: 'CIVE Campus Library' },
+  { name: 'Auditorium',            code: 'AUD',  latitude: -6.216750, longitude: 35.811000, geofenceRadius: 80,  zone: 'CIVE Core', description: 'CIVE Auditorium Complex' },
+  { name: 'Administration Block',  code: 'ADM',  latitude: -6.217050, longitude: 35.809250, geofenceRadius: 100, zone: 'CIVE Admin', description: 'CIVE Administration Block' },
+  { name: 'Academic Block',        code: 'ACB',  latitude: -6.216100, longitude: 35.808700, geofenceRadius: 80,  zone: 'CIVE Core', description: 'CIVE Academic Block' },
+  { name: 'EGA',                   code: 'EGA',  latitude: -6.215100, longitude: 35.808050, geofenceRadius: 70,  zone: 'CIVE Core', description: 'CIVE EGA classrooms' },
+  { name: 'LRA',                   code: 'LRA',  latitude: -6.214180, longitude: 35.808370, geofenceRadius: 60,  zone: 'CIVE Lecture Rooms', description: 'CIVE Lecture Room A' },
+  { name: 'LRB',                   code: 'LRB',  latitude: -6.214190, longitude: 35.809100, geofenceRadius: 70,  zone: 'CIVE Lecture Rooms', description: 'CIVE Lecture Room B' },
 ]
 
 exports.seedDefaultLocations = async () => {
   try {
+    // Remove obsolete locations not in DEFAULT_LOCATIONS
+    const defaultCodes = DEFAULT_LOCATIONS.map(loc => loc.code)
+    await Location.deleteMany({ code: { $nin: defaultCodes } })
+
     for (const loc of DEFAULT_LOCATIONS) {
       await Location.findOneAndUpdate(
         { code: loc.code },
@@ -35,7 +41,7 @@ exports.seedDefaultLocations = async () => {
         { upsert: true, new: true }
       )
     }
-    console.log('📍 Seeded/updated default UDOM locations')
+    console.log('📍 Seeded/updated default UDOM locations (clean slate)')
   } catch (err) {
     console.error('❌ Failed to seed default locations:', err.message)
   }

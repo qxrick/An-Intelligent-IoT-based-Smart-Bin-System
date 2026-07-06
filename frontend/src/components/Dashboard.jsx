@@ -410,7 +410,7 @@ export default function Dashboard({ bins, collectors, notifications, setActivePa
                       </div>
                       <div className="flex items-center gap-1 text-[11px] text-slate-400 mt-0.5 truncate">
                         <MapPin size={9} />
-                        <span>{bin.location || 'UDOM Campus'}</span>
+                        <span>{bin.detectedLocationName || bin.location || 'UDOM Campus'}</span>
                       </div>
                       {/* Location status badge */}
                       {bin.locationStatus && bin.locationStatus !== 'unknown' && (
