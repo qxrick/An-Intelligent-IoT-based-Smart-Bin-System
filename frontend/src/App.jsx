@@ -175,26 +175,108 @@ function AppInner() {
 
     // Live bin update from ESP32 → backend → socket
     socket.on('bin_update', (data) => {
-      setBins(prev => prev.map(b =>
-        b.id === data.binId
-          ? { ...b,
-              fill:                 data.fillLevel            ?? b.fill,
-              status:               data.binStatus            ?? b.status,
-              sensorStatus:         data.sensorStatus         ?? b.sensorStatus,
-              clientId:             data.clientId             ?? b.clientId,
-              isOnline:             data.isOnline             != null ? data.isOnline : b.isOnline,
-              syncStatus:           data.syncStatus           ?? b.syncStatus,
-              lastMqttSeen:         data.lastMqttSeen         ?? b.lastMqttSeen,
-              // GPS + location validation
-              locationRaw:          data.location             ?? b.locationRaw,
-              locationStatus:       data.locationStatus       ?? b.locationStatus,
-              detectedLocationName: data.detectedLocationName ?? b.detectedLocationName,
-              detectedLocationCode: data.detectedLocationCode ?? b.detectedLocationCode,
-              locationDistanceM:    data.locationDistanceM    ?? b.locationDistanceM,
-              locationCheckedAt:    data.locationCheckedAt    ?? b.locationCheckedAt,
-              lastUpdated:  new Date() }
-          : b
-      ))
+      setBins(prev => {
+        let found = false
+        const updated = prev.map(b => {
+          if (b.id !== data.binId) return b
+          found = true
+          return { ...b,
+            fill:                 data.fillLevel            ?? b.fill,
+            status:               data.binStatus            ?? b.status,
+            sensorStatus:         data.sensorStatus         ?? b.sensorStatus,
+            clientId:             data.clientId             ?? b.clientId,
+            isOnline:             data.isOnline             != null ? data.isOnline : b.isOnline,
+            syncStatus:           data.syncStatus           ?? b.syncStatus,
+            lastMqttSeen:         data.lastMqttSeen         ?? b.lastMqttSeen,
+            // GPS + location validation
+            locationRaw:          data.location             ?? b.locationRaw,
+            locationStatus:       data.locationStatus       ?? b.locationStatus,
+            detectedLocationName: data.detectedLocationName ?? b.detectedLocationName,
+            detectedLocationCode: data.detectedLocationCode ?? b.detectedLocationCode,
+            locationDistanceM:    data.locationDistanceM    ?? b.locationDistanceM,
+            locationCheckedAt:    data.locationCheckedAt    ?? b.locationCheckedAt,
+            lastUpdated:  new Date() }
+        })
+
+        // If this binId isn't in our list yet (newly connected device),
+        // fetch its full record from the API and append it
+        if (!found && data.binId) {
+          binAPI.getOne(data.binId).then(res => {
+            const nb = normBin(res.data.data)
+            setBins(current => {
+              // Double-check it still isn't there (avoid duplicates)
+              if (current.some(b => b.id === nb.id)) return current
+              return [...current, nb]
+            })
+          }).catch(() => {
+            // Fallback: build a minimal entry from the socket payload so the bin
+            // shows up immediately even if the API call fails
+            const nb = {
+              _id:          data._id || data.binId,
+              id:           data.binId,
+              binId:        data.binId,
+              mac:          data.mac || '',
+              clientId:     data.clientId || '',
+              name:         data.name || data.binId,
+              location:     data.location?.building || data.location?.address || 'UDOM Campus',
+              locationRaw:          data.location,
+              locationStatus:       data.locationStatus       || 'unknown',
+              detectedLocationName: data.detectedLocationName || '',
+              detectedLocationCode: data.detectedLocationCode || '',
+              locationDistanceM:    data.locationDistanceM    ?? 0,
+              fill:         data.fillLevel  ?? 0,
+              status:       data.binStatus  || 'empty',
+              mqttStatus:   data.mqttStatus || 'AVAILABLE',
+              sensorStatus: data.sensorStatus || 'online',
+              isOnline:     data.isOnline    ?? true,
+              isLocked:     false,
+              lockReason:   '',
+              syncStatus:   data.syncStatus  || 'synced',
+              lastUpdated:  new Date(),
+              lastMqttSeen: data.lastMqttSeen,
+            }
+            setBins(current => {
+              if (current.some(b => b.id === nb.id)) return current
+              return [...current, nb]
+            })
+          })
+        }
+
+        return updated
+      })
+    })
+
+    // New device auto-registered via MQTT discovery
+    socket.on('new_bin', (data) => {
+      setBins(prev => {
+        if (prev.some(b => b.id === data.binId)) return prev  // already in list
+        const nb = {
+          _id:          data._id || data.binId,
+          id:           data.binId,
+          binId:        data.binId,
+          mac:          data.mac || '',
+          clientId:     data.clientId || '',
+          name:         data.name || data.binId,
+          location:     data.location?.building || data.location?.address || 'UDOM Campus',
+          locationRaw:          data.location,
+          locationStatus:       data.locationStatus       || 'unknown',
+          detectedLocationName: data.detectedLocationName || '',
+          detectedLocationCode: data.detectedLocationCode || '',
+          locationDistanceM:    data.locationDistanceM    ?? 0,
+          fill:         data.fillLevel  ?? 0,
+          status:       data.binStatus  || 'empty',
+          mqttStatus:   data.mqttStatus || 'AVAILABLE',
+          sensorStatus: data.sensorStatus || 'online',
+          isOnline:     data.isOnline    ?? true,
+          isLocked:     false,
+          lockReason:   '',
+          syncStatus:   data.syncStatus  || 'synced',
+          lastUpdated:  new Date(),
+          lastMqttSeen: data.lastMqttSeen,
+        }
+        console.log('🆕 New bin detected via MQTT:', nb.id, nb.name)
+        return [...prev, nb]
+      })
     })
 
     // Incoming alert/notification from backend
@@ -244,6 +326,7 @@ function AppInner() {
 
     return () => {
       socket.off('bin_update')
+      socket.off('new_bin')
       socket.off('new_alert')
       socket.off('collector_status_update')
       socket.off('new_message')
@@ -264,7 +347,7 @@ function AppInner() {
           addNotification({ title: `${bin.name} is FULL`, message: `${bin.name} at ${bin.location} has reached capacity.`, severity: 'critical', type: 'bin_full' })
         return { ...bin, fill: Math.round(newFill*10)/10, lastUpdated: new Date() }
       }))
-    }, 4000)
+    }, 500)
     return () => clearInterval(interval)
   }, [backendOnline, addNotification])
 

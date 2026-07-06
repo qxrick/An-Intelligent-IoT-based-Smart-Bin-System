@@ -31,7 +31,7 @@ export function useApi(apiFn, deps = [], immediate = true) {
 }
 
 // Poll API on interval
-export function usePollApi(apiFn, intervalMs = 10000, deps = []) {
+export function usePollApi(apiFn, intervalMs = 500, deps = []) {
   const { data, loading, error, execute, setData } = useApi(apiFn, deps, true)
 
   useEffect(() => {

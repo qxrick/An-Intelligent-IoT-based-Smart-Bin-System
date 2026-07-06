@@ -134,6 +134,20 @@ server.listen(PORT, () => {
   console.log('╚═══════════════════════════════════════════╝\n')
 })
 
+// ── Handle port-in-use and other listen errors cleanly ───────
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`\n❌  Port ${PORT} is already in use.`)
+    console.error(`    Kill the existing process first:`)
+    console.error(`    PowerShell: Stop-Process -Id (Get-NetTCPConnection -LocalPort ${PORT}).OwningProcess -Force`)
+    console.error(`    Then restart the server.\n`)
+    process.exit(1)
+  } else {
+    console.error('Server error:', err.message)
+    process.exit(1)
+  }
+})
+
 process.on('unhandledRejection', (err) => {
   console.error('Unhandled Rejection:', err.message)
   server.close(() => process.exit(1))

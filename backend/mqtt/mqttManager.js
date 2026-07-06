@@ -22,22 +22,33 @@ const { triggerBinAlerts } = require('../services/notificationService')
 // lazy-load locationService to avoid circular dependency at startup
 const getLocationService = () => require('../services/locationService')
 
+// ── Per-MAC mutex to prevent simultaneous auto-registration races ──
+// Stores a Promise for each MAC currently being registered
+const _registrationLocks = new Map()
+
 const findBinByIdentifier = async (identifier) => {
   if (!identifier) return null
   const idLower = identifier.toLowerCase()
+  // 1. Exact clientId match (case-sensitive as stored)
   let bin = await SmartBin.findOne({ clientId: identifier })
   if (bin) return bin
+  // 2. MAC address match (lowercase)
   bin = await SmartBin.findOne({ mac: idLower })
   if (bin) return bin
+  // 3. smartbin_ prefix → try to match trailing MAC suffix
   if (idLower.startsWith('smartbin_')) {
     const suffix = idLower.substring(9)
-    bin = await SmartBin.findOne({ mac: { $regex: new RegExp(suffix + '$', 'i') } })
+    bin = await SmartBin.findOne({ mac: { $regex: new RegExp(suffix.replace(/:/g, ':') + '$', 'i') } })
     if (bin) {
+      // Persist the clientId so future lookups hit path 1
       bin.clientId = identifier
-      await bin.save()
+      try { await bin.save() } catch (e) { /* ignore duplicate key on concurrent save */ }
       return bin
     }
   }
+  // 4. binId fallback – useful for legacy payloads
+  bin = await SmartBin.findOne({ binId: identifier.toUpperCase() })
+  if (bin) return bin
   return null
 }
 
@@ -182,48 +193,145 @@ const handleMessage = async (topic, payload) => {
 // smartbin/discovery/announce
 // { id, lat, lon, fill, capacity, status, timestamp }
 const handleDiscovery = async (data) => {
-  const { id: mac, lat, lon, fill, capacity, status, timestamp } = data
-  if (!mac) return
+  // Expected fields: id (mac or clientId), deviceId (optional), clientId (optional), lat, lon, fill, capacity, status, timestamp
+  const { id: macOrId, deviceId, clientId: payloadClientId, lat, lon, fill, capacity, status, timestamp } = data
+  const mac = macOrId
+  if (!macOrId) return
 
-  let bin = await findBinByIdentifier(mac)
-  if (!bin) {
-    // Auto-register unknown bin
-    const count = await SmartBin.countDocuments()
-    const isClientId = mac.toLowerCase().startsWith('smartbin_')
-    const realMac = isClientId ? `unknown_${mac.substring(9)}` : mac
-    bin = new SmartBin({
-      binId:    `BIN${String(count + 1).padStart(3, '0')}`,
-      mac:      realMac,
-      clientId: isClientId ? mac : undefined,
-      name:     `Bin ${count + 1}`,
-      location: { latitude: lat, longitude: lon, address: `Auto-discovered (${mac})` },
-      capacity: capacity || 100,
-      isOnline: true,
-    })
-    console.log(`🆕 MQTT: Auto-discovered bin ${mac} → ${bin.binId}`)
+  // Determine the primary identifier for lookup: prefer explicit clientId, then MAC, then deviceId
+  const primaryId = payloadClientId || macOrId
+
+  // ── Serialize per-identifier to prevent simultaneous registration races ──
+  // Use the primary identifier as lock key to avoid duplicate registrations for the same bin
+  if (_registrationLocks.has(primaryId)) {
+    await _registrationLocks.get(primaryId)
   }
 
-  const prev = bin.fillLevel
-  bin.fillLevel              = typeof fill === 'number' ? fill : bin.fillLevel
-  bin.location.latitude      = lat  ?? bin.location.latitude
-  bin.location.longitude     = lon  ?? bin.location.longitude
-  bin.mqttStatus             = status || bin.mqttStatus
-  bin.isOnline               = true
-  bin.sensorStatus           = 'online'
-  bin.lastMqttSeen           = new Date()
-  bin.syncStatus             = 'synced'
-  bin.capacity               = capacity || bin.capacity
+  let resolveLock
+  const lockPromise = new Promise(resolve => { resolveLock = resolve })
+  _registrationLocks.set(primaryId, lockPromise)
 
-  bin.history.push({ fillLevel: bin.fillLevel, latitude: lat, longitude: lon, source: 'mqtt', timestamp: new Date() })
-  await bin.save()
+  try {
+    let bin = await findBinByIdentifier(mac)
+    let isNewBin = false
 
-  // Push to dashboard via Socket.IO
-  emitBinUpdate(buildBinPayload(bin))
-  await triggerBinAlerts(bin, prev)
+    if (!bin) {
+      isNewBin = true
+      const isClientId = mac.toLowerCase().startsWith('smartbin_')
+      const realMac    = isClientId ? mac.substring(9).replace(/^_/, '').toLowerCase() : mac.toLowerCase()
 
-  // GPS location validation (non-blocking)
-  const gpsKey = bin.clientId || bin.mac
-  if (lat != null && lon != null) getLocationService().processGPSUpdate(gpsKey, lat, lon).catch(() => {})
+      // ── Atomic upsert: avoids duplicate-key race on concurrent saves ──
+      // Count active bins to generate a sequential name/ID,
+      // but fall back gracefully if the generated binId is taken.
+      let binId, name
+      let attempt = 0
+      while (true) {
+        attempt++
+        const count = await SmartBin.countDocuments()
+        const seq   = count + attempt
+        binId = `BIN${String(seq).padStart(3, '0')}`
+        name  = `Bin ${seq}`
+        // Check if this binId is already taken by a concurrent registration
+        const taken = await SmartBin.findOne({ binId })
+        if (!taken) break
+        if (attempt > 20) {
+          // Last resort: use a timestamp-based id
+          binId = `BIN${Date.now()}`
+          name  = `Bin (${mac})`
+          break
+        }
+      }
+
+      const newBinData = {
+        binId,
+        mac:      realMac,
+        clientId: isClientId ? mac : undefined,
+        name,
+        location: {
+          latitude:  lat  ?? -6.2175,
+          longitude: lon  ?? 35.8150,
+          address:   `Auto-discovered (${mac})`
+        },
+        capacity: capacity || 100,
+        isOnline: true,
+        sensorStatus: 'online',
+        syncStatus:   'synced',
+        lastMqttSeen: new Date(),
+      }
+
+      try {
+        bin = await SmartBin.create(newBinData)
+        console.log(`🆕 MQTT: Auto-discovered bin ${mac} → ${bin.binId} ("${bin.name}")`)
+      } catch (createErr) {
+        if (createErr.code === 11000) {
+          // Duplicate key — another process registered this bin just now; find it
+          console.warn(`⚠️  MQTT: Duplicate key on auto-register for ${mac}, finding existing record…`)
+          bin = await findBinByIdentifier(mac)
+          if (!bin) {
+            // Give Mongo a moment then retry lookup
+            await new Promise(r => setTimeout(r, 200))
+            bin = await findBinByIdentifier(mac)
+          }
+          if (!bin) {
+            console.error(`❌ MQTT: Could not find or create bin for ${mac} — skipping`)
+            return
+          }
+          isNewBin = false
+        } else {
+          throw createErr
+        }
+      }
+    }
+
+    const prev = bin.fillLevel
+    // Update core fields
+    bin.fillLevel      = typeof fill === 'number' ? fill : bin.fillLevel
+    bin.location.latitude  = lat  ?? bin.location.latitude
+    bin.location.longitude = lon  ?? bin.location.longitude
+    bin.mqttStatus         = status || bin.mqttStatus
+    bin.isOnline           = true
+    bin.sensorStatus       = 'online'
+    bin.lastMqttSeen       = new Date()
+    bin.syncStatus         = 'synced'
+    bin.capacity           = capacity || bin.capacity
+    // Persist optional identifiers from payload
+    if (deviceId) bin.binId = deviceId.toUpperCase()
+    if (payloadClientId) bin.clientId = payloadClientId
+    // Ensure the binId and clientId are unique – rely on Mongo unique indexes
+
+    bin.history.push({ fillLevel: bin.fillLevel, latitude: lat, longitude: lon, source: 'mqtt', timestamp: new Date() })
+
+    try {
+      await bin.save()
+    } catch (saveErr) {
+      if (saveErr.code === 11000) {
+        console.warn(`⚠️  MQTT: Duplicate key on save for ${mac} (clientId conflict) — skipping save`)
+      } else {
+        throw saveErr
+      }
+    }
+
+    // Push to dashboard via Socket.IO
+    // If new bin, emit a special event so the frontend can add it without refreshing
+    const payload = buildBinPayload(bin)
+    emitBinUpdate(payload)
+    if (isNewBin) {
+      // Also emit 'new_bin' so the frontend can append it to the bins list
+      const { getIO } = require('../socket/socketManager')
+      getIO()?.emit('new_bin', payload)
+    }
+
+    await triggerBinAlerts(bin, prev)
+
+    // GPS location validation (non-blocking)
+    const gpsKey = bin.clientId || bin.mac
+    if (lat != null && lon != null) getLocationService().processGPSUpdate(gpsKey, lat, lon).catch(() => {})
+
+  } finally {
+    // Always release the per-MAC lock
+    _registrationLocks.delete(primaryId)
+    resolveLock()
+  }
 }
 
 // smartbin/bin/<mac>/state
@@ -280,11 +388,15 @@ const handleHeartbeat = async (mac, data) => {
 const handleDeviceData = async (mac, data) => {
   // Handle UDOM format { binId, fillLevel, status, mqttConnected, lastSeen }
   if (data.fillLevel !== undefined && data.binId) {
+    // BUG FIX: also search by clientId using data.binId (not just mac)
+    // A bin registered via discovery with clientId="SmartBin_XXX" would not match
+    // { clientId: mac } if mac is the raw hardware MAC address
     const bin = await SmartBin.findOne({
       $or: [
         { binId: data.binId.toUpperCase() },
         { mac: mac.toLowerCase() },
-        { clientId: mac }
+        { clientId: mac },
+        { clientId: data.binId }
       ]
     })
     if (!bin) return
@@ -443,9 +555,14 @@ const updateConfig = (mac, params)          => sendCommand(mac, 'update_config',
 // ─────────────────────────────────────────────────────────────
 //  HELPERS
 // ─────────────────────────────────────────────────────────────
+// BUG FIX: use slice() + indexOf() instead of String.replace() which only
+// removes the first occurrence and can corrupt MACs containing the prefix chars.
 const extractMac = (topic, prefix, suffix = '') => {
-  let s = topic.replace(prefix, '')
-  if (suffix) s = s.replace(suffix, '')
+  let s = topic
+  // Remove prefix from the start
+  if (s.startsWith(prefix)) s = s.slice(prefix.length)
+  // Remove suffix from the end
+  if (suffix && s.endsWith(suffix)) s = s.slice(0, s.length - suffix.length)
   return s || null
 }
 const extractMacDevices = (topic, suffix) => {
@@ -488,5 +605,5 @@ module.exports = {
   connectMQTT, getClient, getMqttStatus, sendCommand,
   openLid, closeLid, lockBin, unlockBin, rebootBin,
   addLocation, removeLocation, updateLocation, listLocations, updateConfig,
-  buildBinPayload,
+  buildBinPayload, findBinByIdentifier,
 }
